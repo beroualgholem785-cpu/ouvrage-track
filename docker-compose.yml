@@ -1,0 +1,8 @@
+services:
+  ouvrage-track:
+    build: .
+    image: ouvrage-track:latest
+    container_name: ouvrage-track
+    restart: unless-stopped
+    ports:
+      - "8080:80"   # Ouvrir http://<adresse-du-serveur>:8080 dans le navigateur

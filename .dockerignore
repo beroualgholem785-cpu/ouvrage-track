@@ -1,0 +1,8 @@
+.git
+android
+node_modules
+*.apk
+*.zip
+windows-skeleton
+ci
+telecharger.html
