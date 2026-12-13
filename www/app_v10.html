@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-11-28b';
+    var __OT_BUILD = '2026-12-13';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -5502,6 +5502,36 @@ function tcPvExtraItems(lotId, mi){
 }
 function tcPvExtraMois(lotId, mi){ return tcPvExtraItems(lotId, mi).reduce(function(s,e){ return s+e.mnt; }, 0); }
 function tcPvExtraCumul(lotId, uptoMi){ var s=0; for(var i=0;i<=uptoMi;i++) s += tcPvExtraMois(lotId, i); return s; }
+// ── Variantes "période" de tcPvExtraItems/tcPvExtraMois, utilisées pour cumuler plusieurs mois
+// consécutifs en une seule situation (ex. Septembre à Novembre) : qPrev est calculé juste avant
+// kStart (au lieu de juste avant le mois unique) et qMois représente la quantité réalisée sur
+// toute la période kStart..kEnd (au lieu d'un seul mois). Avec kStart === kEnd, le résultat est
+// rigoureusement identique à tcPvExtraItems(lotId, kEnd) / tcPvExtraMois(lotId, kEnd).
+function tcPvExtraItemsPeriode(lotId, kStart, kEnd){
+  var out = [];
+  tcEff().filter(function(t){ return t.lot===lotId && t.statut==='valide'; })
+    .forEach(function(t){
+      var cCur = tcQCum(t, kEnd), cPrev = kStart>0 ? tcQCum(t, kStart-1) : 0, qMois = Math.max(0, cCur-cPrev), pu = t.pu||0;
+      out.push({
+        kind:'tc', lbl:'TC — '+(t.des||t.ref||'Travaux complémentaires'), num:t.ref||'', des:t.des||'', u:t.unit||'',
+        qMarche:t.qty||0, qPrev:cPrev, qMois:qMois, qCum:cCur, pu:pu,
+        mntPrev:dcR2(cPrev*pu), mntMois:dcR2(qMois*pu), mntCum:dcR2(cCur*pu), mnt:dcR2(qMois*pu),
+        av:t.av||'', mois:kEnd
+      });
+    });
+  pvEff().filter(function(t){ return t.lot===lotId && t.type==='prix'; }).forEach(function(t){
+    var lotRef = (P.lots||[]).find(function(l){ return l.id===lotId; });
+    var artRef = lotRef ? (lotRef.articles||[]).find(function(x){ return x && ((t.artUid && x._uid===t.artUid) || (!t.artUid && x.num===t.art)); }) : null;
+    var delta = (t.pu||0)-(t.pu0||0);
+    var qCum = pvPrixQCum(t, kEnd), qPrev = kStart>0 ? pvPrixQCum(t, kStart-1) : 0, qMois = Math.max(0, qCum-qPrev);
+    out.push({kind:'pv', lbl:'Plus-value (prix) — '+(t.des||'Plus-value sur prix'), num:(artRef&&artRef.num)||'', des:t.des||'', u:t.unit||'',
+      qMarche:t.qty||0, qPrev:qPrev, qMois:qMois, qCum:qCum, pu:delta,
+      mntPrev:dcR2(qPrev*delta), mntMois:dcR2(qMois*delta), mntCum:dcR2(qCum*delta),
+      mnt:dcR2(qMois*delta), av:t.av||'', mois:kEnd, pvIdx:(P.pv||[]).indexOf(t)});
+  });
+  return out;
+}
+function tcPvExtraMoisPeriode(lotId, kStart, kEnd){ return tcPvExtraItemsPeriode(lotId, kStart, kEnd).reduce(function(s,e){ return s+e.mnt; }, 0); }
 function avRuleSet(v){ if(!canEdit()) return; CURRENT_PROJECT.avValidation = !!v; try{ saveProjects(loadProjects().map(function(x){ return x.id === CURRENT_PROJECT.id ? Object.assign(x, {avValidation: !!v}) : x; })); }catch(e){} saveAll(); renderApp(); toast(v ? 'Règle activée : seuls les éléments d\'un avenant signé sont pris en compte' : 'Règle désactivée : tous les TS/TC/TD sont pris en compte', 'ok'); }
 function calcLot(lot){
   let budget=0, budgetInitial=0, real=0, tsAuto=0, desengage=0;
@@ -12815,6 +12845,25 @@ function mdFinMois(k){
 }
 function mdDateISO(dt){ const p = n=>String(n).padStart(2,'0'); return dt.getFullYear()+'-'+p(dt.getMonth()+1)+'-'+p(dt.getDate()); }
 function mdDateFR(dt){ const p = n=>String(n).padStart(2,'0'); return p(dt.getDate())+'/'+p(dt.getMonth()+1)+'/'+dt.getFullYear(); }
+// ── Calcule la quantité "antérieure" (avant kStart) et la quantité "de la période" (de kStart à
+// kEnd inclus) à partir d'un tableau de quantités mensuelles m[]. Permet de cumuler plusieurs mois
+// (ex. Septembre à Novembre) en une seule situation. Avec kStart === kEnd (cas normal, un seul
+// mois), se comporte EXACTEMENT comme avant : ante = somme avant k, cur = m[k].
+function mdAnteCur(m, kStart, kEnd){
+  let ante = 0, cur = 0;
+  for(let i=0; i<kStart; i++) ante += (m[i]||0);
+  for(let i=kStart; i<=kEnd; i++) cur += (m[i]||0);
+  return {ante, cur};
+}
+// Lit le mois de début choisi pour cumuler plusieurs mois en une seule situation (champ optionnel
+// "md-mois-debut"). Retourne k (comportement normal, un seul mois) si le champ est vide, invalide,
+// ou postérieur à k.
+function mdDebutMois(k){
+  const el = document.getElementById('md-mois-debut');
+  if(!el || el.value === '') return k;
+  const v = parseInt(el.value);
+  return (isNaN(v) || v < 0 || v > k) ? k : v;
+}
 function mdSet(k,v){ if(!canEdit()) return; mdInfo()[k]=v; saveAll(); }
 function mdLogo(slot, input){
   if(!canEdit()) return; const f = input.files && input.files[0]; if(!f) return;
@@ -12842,11 +12891,13 @@ function mdPanel(){
   const logo = (slot,l)=>fld(l, d[slot] ? '<div style="display:flex;gap:8px;align-items:center"><img src="'+d[slot]+'" style="max-height:44px;max-width:140px;background:#fff;border:1px solid #cbd5e1;border-radius:4px"><button class="btn" onclick="mdLogoDel(\''+slot+'\')">✕</button></div>' : '<input type="file" accept="image/*"'+dis+' onchange="mdLogo(\''+slot+'\',this)">',150);
   return '<details class="tbl-wrap" style="padding:12px 14px;margin-bottom:14px"><summary style="cursor:pointer;font-weight:800">📑 Dossier de situation (modèle officiel : Attachement + Situation + Récapitulatif) — Excel</summary>'+
     '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px">'+
-    fld('Mois d\'arrêt','<select id="md-mois" '+inp+' onchange="document.getElementById(\'md-date\').value=mdDateISO(mdFinMois(parseInt(this.value)));document.getElementById(\'md-num\').value=parseInt(this.value)+1">'+months.map((m,i)=>'<option value="'+i+'"'+(i===cur?' selected':'')+'>'+escapeHtml(m)+'</option>').join('')+'</select>')+
+    fld('Cumuler depuis le mois (optionnel)','<select id="md-mois-debut" '+inp+'><option value="">— Un seul mois (comme avant) —</option>'+months.map((m,i)=>'<option value="'+i+'">'+escapeHtml(m)+'</option>').join('')+'</select>')+
+    fld('Mois d\'arrêt (fin de période)','<select id="md-mois" '+inp+' onchange="document.getElementById(\'md-date\').value=mdDateISO(mdFinMois(parseInt(this.value)));document.getElementById(\'md-num\').value=parseInt(this.value)+1">'+months.map((m,i)=>'<option value="'+i+'"'+(i===cur?' selected':'')+'>'+escapeHtml(m)+'</option>').join('')+'</select>')+
     fld('N° de situation','<input id="md-num" type="number" min="1" '+inp+' value="'+(cur+1)+'">',110)+
     fld('Travaux arrêtés au','<input id="md-date" type="date" '+inp+' value="'+mdDateISO(mdFinMois(cur))+'">',150)+
     fld('Date de signature','<input id="md-sign" type="date" '+inp+' value="'+mdDateISO(new Date())+'">',150)+
-    '</div><div style="font-weight:700;margin:12px 0 6px;font-size:.85rem">Informations de l\'entreprise (enregistrées avec le projet)</div>'+
+    '</div><div style="font-size:.76rem;color:var(--muted,#64748b);margin-top:6px">💡 Pour regrouper plusieurs mois (ex. Septembre, Octobre et Novembre) en une seule situation avec le cumul des travaux réalisés sur toute la période, choisissez le premier mois dans « Cumuler depuis le mois » et le dernier dans « Mois d\'arrêt ». Laissez « Cumuler depuis le mois » sur « Un seul mois » pour générer une situation normale, comme avant.</div>'+
+    '<div style="font-weight:700;margin:12px 0 6px;font-size:.85rem">Informations de l\'entreprise (enregistrées avec le projet)</div>'+
     '<div style="display:flex;flex-wrap:wrap;gap:10px">'+
     fld('En-tête de la page (texte centré, plusieurs lignes)','<textarea '+inp+dis+' rows="3" onchange="mdSet(\'entete\',this.value)">'+escapeHtml(d.entete)+'</textarea>',300)+
     logo('logoL','Logo gauche')+logo('logoR','Logo droit (certification…)')+'</div>'+
@@ -12889,10 +12940,13 @@ function mdLotArts(lot, k){
 async function mdBuildPDF(){
   const info = mdInfo(), pr = CURRENT_PROJECT || {};
   const k = parseInt(document.getElementById('md-mois').value)||0;
+  const kStart = mdDebutMois(k);
+  const periode = kStart < k;
   const nSit = Math.max(1, parseInt(document.getElementById('md-num').value)||k+1);
   const dArr = document.getElementById('md-date').value ? new Date(document.getElementById('md-date').value) : mdFinMois(k);
   const dSign = document.getElementById('md-sign').value ? new Date(document.getElementById('md-sign').value) : new Date();
   const nn = String(nSit).padStart(2,'0'), arrete = mdDateFR(dArr), tvaR = getTVA();
+  const periodeTxt = periode ? ' — Cumul de '+((P.months||[])[kStart]||'')+' à '+((P.months||[])[k]||'') : '';
   const MOA = pr.moa || '', OBJ = pr.desc || pr.name || '', ENT = pr.entreprise || '';
   const doc = new window.jspdf.jsPDF({orientation:'landscape', unit:'mm', format:'a4'});
   const W = 297, H = 210, MAR = 8, BLUE = [219,229,241], BLUET = [31,73,125];
@@ -12917,7 +12971,7 @@ async function mdBuildPDF(){
         if(a.isSection){ push([{content:name, colSpan:nc, styles:{halign:'left', fontStyle:'bold'}}],'sec'); continue; }
         if(a.isGroup){ const c = [a.num||'', {content:name, styles:{fontStyle:'bold'}}]; while(c.length<nc) c.push(''); push(c,'grp'); continue; }
         if(a.isInfo){ const c = ['', name]; while(c.length<nc) c.push(''); push(c,'info'); continue; }
-        const m = artMonthly(lot,a); let ante=0; for(let i=0;i<k;i++) ante += (m[i]||0); const cur = m[k]||0, p0 = a.p||0;
+        const m = artMonthly(lot,a); const {ante,cur} = mdAnteCur(m, kStart, k); const p0 = a.p||0;
         const qMarche = Math.max(0, avArt(lot,a).newQ||0); // quantité marché à jour des avenants signés (TS/PV/TD) — les quantités déjà réalisées (ante/cur) restent inchangées
         const c = [a.isSubArticle?'':(a.num||''), (a.isSubArticle?'   ':'')+name, a.u||'', dcNum(qMarche), dcNum(ante), {content:dcNum(cur), styles:{fontStyle:'bold'}}, dcNum(ante+cur)];
         if(withPrice){ c.push(dcNum(p0), dcNum(p0*ante), {content:dcNum(p0*cur), styles:{fontStyle:'bold'}}, dcNum(p0*(ante+cur))); }
@@ -12925,7 +12979,7 @@ async function mdBuildPDF(){
       }
       // Travaux Complémentaires (TC) validés + Plus-values sur prix, déjà formalisés par avenant signé
       if(withPrice && extraCum){
-        tcPvExtraItems(lot.id, k).filter(function(e){ return e.mntCum>0; }).forEach(function(e){
+        tcPvExtraItemsPeriode(lot.id, kStart, k).filter(function(e){ return e.mntCum>0; }).forEach(function(e){
           const lbl = e.lbl+(e.av?' ['+e.av+(avSigned(e.av)?' signé':' non signé')+']':' [en attente d\'avenant]');
           push([e.num||'', {content:lbl, styles:{fontStyle:'italic'}}, e.u||'', dcNum(e.qMarche||0), dcNum(e.qPrev||0), {content:dcNum(e.qMois||0), styles:{fontStyle:'bold'}}, dcNum(e.qCum||0), dcNum(e.pu||0), dcNum(e.mntPrev), {content:dcNum(e.mntMois), styles:{fontStyle:'bold'}}, dcNum(e.mntCum)], 'art');
           sI += e.mntPrev; sJ += e.mntMois; sK += e.mntCum;
@@ -12962,12 +13016,12 @@ async function mdBuildPDF(){
   }
   const signs = (y)=>{ if(y > H-18){ doc.addPage(); y = 20; } doc.setFont('times','bold'); doc.setFontSize(11); [info.sigEnt,info.sigBet,info.sigMoa].forEach((s,i)=>doc.text(s, MAR+(W-2*MAR)*(i+0.5)/3, y+8, {align:'center'})); };
   // ---- ATT
-  let y = pageHeader('Attachement des Travaux N° '+nn+' Arrêté au : '+arrete);
+  let y = pageHeader('Attachement des Travaux N° '+nn+' Arrêté au : '+arrete+periodeTxt);
   let rb = buildRows(false);
   y = table(y, ['N°','Désignations Des Articles','U','Qté Marché','Qté Précédente','Qté du Mois','Qté Cumulée'], rb, colsA);
   signs(y+4);
   // ---- SIT
-  doc.addPage(); y = pageHeader('Situation des Travaux N° '+nn+' Arrêté au : '+arrete);
+  doc.addPage(); y = pageHeader('Situation des Travaux N° '+nn+' Arrêté au : '+arrete+periodeTxt);
   rb = buildRows(true);
   y = table(y, ['N°','Désignations Des Articles','U','Qté Marché','Qté Précédente','Qté du Mois','Qté Cumulée','Prix unitaire','Montant réalisé précédemment','Montant du Mois','Montant cumulé'], rb, colsS);
   const S = key=>dcR2(lotTot.reduce((s,x)=>s+x[key],0));
@@ -12992,7 +13046,7 @@ async function mdBuildPDF(){
   const txt = [ 'Entreprise (raison sociale et adresse) : '+ENT, 'Adresse : '+(info.adresse||''), 'Marché : N° '+(info.marche||''), 'Objet du Contrat : '+OBJ, 'Localisation : '+(info.localisation||''),
     'Montant du Contrat en TTC : (en chiffres) : '+(info.contratTTC||'')+(info.contratTTC?' '+getDevise()+' TTC':''), 'Registre de commerce N° : '+(info.rc||''), 'Matricule Fiscal N° : '+(info.nif||''), 'Article d\'imposition : '+(info.ai||''), 'Compte bancaire N° : '+(info.banque||'') ];
   txt.forEach(function(t){ const l = doc.splitTextToSize(t, PW-24); doc.text(l, 12, ry); ry += l.length*4.6+0.6; });
-  ry += 3; center('SITUATION   N° : '+nn+'/'+dArr.getFullYear(), ry, 13, true); ry += 5.5; center('TRAVAUX Arrêtés au '+arrete, ry, 10, true); ry += 6;
+  ry += 3; center('SITUATION   N° : '+nn+'/'+dArr.getFullYear(), ry, 13, true); ry += 5.5; center('TRAVAUX Arrêtés au '+arrete+periodeTxt, ry, 10, true); ry += 6;
   const net = [], cumHT = htC, prev = htP, brut = dcR2(cumHT-prev), tvaB = dcR2(brut*tvaR), ttc = dcR2(brut+tvaB);
   const af = info.avanceForf||0, aa = info.avanceAppro||0, au = info.autres||0, rf = info.rembForf||0, ra = info.rembAppro||0;
   const f = v=> (v===null||v===undefined||v===0) ? '' : dcNum(v);
@@ -13026,6 +13080,9 @@ async function mdGenerer(){
 async function mdBuild(){
   const info = mdInfo(), pr = CURRENT_PROJECT || {};
   const k = parseInt(document.getElementById('md-mois').value)||0;
+  const kStart = mdDebutMois(k);
+  const periode = kStart < k;
+  const periodeTxt = periode ? ' — Cumul de '+((P.months||[])[kStart]||'')+' à '+((P.months||[])[k]||'') : '';
   const nSit = Math.max(1, parseInt(document.getElementById('md-num').value)||k+1);
   const dArr = document.getElementById('md-date').value ? new Date(document.getElementById('md-date').value) : mdFinMois(k);
   const dSign = document.getElementById('md-sign').value ? new Date(document.getElementById('md-sign').value) : new Date();
@@ -13063,8 +13120,8 @@ async function mdBuild(){
   }
   const hdrCell = (ws,c,txt)=>{ const x = ws.getCell(7,c); x.value = txt; x.font = {name:TNR,size:9,bold:true}; x.fill = FILL; x.border = BOX; x.alignment = {horizontal:'center',vertical:'middle',wrapText:true}; };
   const wA = [8,46,6,11,11,11,11], wS = [8,46,6,11,11,11,11,14,16,16,18];
-  header(sAtt, 7, 'Attachement des Travaux N° '+nn+' Arrêté au : '+arrete, wA);
-  header(sSit, 11, 'Situation des Travaux N° '+nn+' Arrêté au : '+arrete, wS);
+  header(sAtt, 7, 'Attachement des Travaux N° '+nn+' Arrêté au : '+arrete+periodeTxt, wA);
+  header(sSit, 11, 'Situation des Travaux N° '+nn+' Arrêté au : '+arrete+periodeTxt, wS);
   ['N°','Désignations Des Articles','U','Qté Marché','Qté Précédente','Qté du Mois','Qté Cumulée'].forEach((t,i)=>{ hdrCell(sAtt,i+1,t); hdrCell(sSit,i+1,t); });
   ['Prix unitaire','Montant réalisé précédemment','Montant du Mois','Montant cumulé'].forEach((t,i)=>hdrCell(sSit,8+i,t));
 
@@ -13091,7 +13148,7 @@ async function mdBuild(){
       }
       const isInfoOnly = !a.isGroup && a.isInfo;
       const hasFig = !a.isGroup && !a.isInfo;
-      const m = artMonthly(lot,a); let ante=0; for(let i=0;i<k;i++) ante += (m[i]||0); const cur = m[k]||0;
+      const m = artMonthly(lot,a); const {ante,cur} = mdAnteCur(m, kStart, k);
       [[sAtt,7],[sSit,11]].forEach(function(p){
         const ws=p[0], n=p[1];
         boxRow(ws,r,n);
@@ -13126,7 +13183,7 @@ async function mdBuild(){
     // réellement saisie sur l'article concerné, exactement comme un TC.
     let tExtra = 0;
     if(lotExtraCum){
-      tcPvExtraItems(lot.id, k).filter(function(e){ return e.mntCum>0; }).forEach(function(e){
+      tcPvExtraItemsPeriode(lot.id, kStart, k).filter(function(e){ return e.mntCum>0; }).forEach(function(e){
         const lbl = e.lbl+(e.av?' ['+e.av+(avSigned(e.av)?' signé':' non signé')+']':' [en attente d\'avenant]');
         [[sSit,11],[sAtt,7]].forEach(function(p){
           const ws=p[0], n=p[1];
@@ -13150,8 +13207,9 @@ async function mdBuild(){
     sSit.mergeCells(r,2,r,8);
     const lab = sSit.getCell(r,2); lab.value = 'S/Total (Lot '+lot.id+') '+lotName+' ='; lab.font = {name:TNR,size:11,bold:true,italic:true}; lab.alignment = {horizontal:'right',vertical:'middle'};
     let tI=0,tJ=0,tK=0;
-    for(const a of (lot.articles||[])){ if(!a||a.isSection||a.isGroup||a.isInfo||isDes(a)) continue; const m=a.m||[]; let ante=0; for(let i=0;i<k;i++) ante+=(m[i]||0); const cur=m[k]||0, p0=a.p||0; tI+=p0*ante; tJ+=p0*cur; tK+=p0*(ante+cur); }
-    tI += Math.max(0, lotExtraCum - tcPvExtraMois(lot.id,k)); tJ += tcPvExtraMois(lot.id,k); tK += lotExtraCum;
+    for(const a of (lot.articles||[])){ if(!a||a.isSection||a.isGroup||a.isInfo||isDes(a)) continue; const m=a.m||[]; const ac=mdAnteCur(m, kStart, k), p0=a.p||0; tI+=p0*ac.ante; tJ+=p0*ac.cur; tK+=p0*(ac.ante+ac.cur); }
+    const extraAnte = kStart>0 ? tcPvExtraCumul(lot.id, kStart-1) : 0;
+    tI += extraAnte; tJ += tcPvExtraMoisPeriode(lot.id, kStart, k); tK += lotExtraCum;
     [[9,'I',tI],[10,'J',tJ],[11,'K',tK]].forEach(function(v){ const c = sSit.getCell(r,v[0]); c.value = {formula:'SUM('+v[1]+startArt+':'+v[1]+endArt+')', result:dcR2(v[2])}; c.numFmt = NF; c.font={name:TNR,size:11,bold:true}; c.alignment={horizontal:'right',vertical:'middle'}; });
     boxRow(sSit,r,11);
     lotTot.push({row:r, I:dcR2(tI), J:dcR2(tJ), K:dcR2(tK)});
@@ -13202,7 +13260,7 @@ async function mdBuild(){
   put('A13','Article d\'imposition : '+(info.ai||''),{size:12});
   put('A14','Compte bancaire N° : '+(info.banque||''),{size:12});
   sRec.mergeCells('A16:G16'); put('A16','SITUATION   N° : '+nn+'/'+dArr.getFullYear(),{size:14,bold:true},{horizontal:'center',vertical:'middle'});
-  sRec.mergeCells('A17:G17'); put('A17','TRAVAUX Arrêtés au '+arrete,{bold:true},{horizontal:'center'});
+  sRec.mergeCells('A17:G17'); put('A17','TRAVAUX Arrêtés au '+arrete+periodeTxt,{bold:true},{horizontal:'center'});
   const AMT = '#,##0.00';
   const lines = [
     [19,'Montant en HT.',null,'hdr'],
