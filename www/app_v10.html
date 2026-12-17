@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-13';
+    var __OT_BUILD = '2026-12-17';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -1023,6 +1023,10 @@ mark.hi{background:rgba(37,99,235,.15);color:var(--ac);border-radius:2px;font-we
     <button data-page="export" data-tip="Import / Export">
       <svg class="sb-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       <span>Import / Export</span>
+    </button>
+    <button data-page="veilleAO" data-tip="Veille Appels d'offres">
+      <svg class="sb-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <span>Veille Appels d'offres</span>
     </button>
     <div class="sb-divider"></div>
     <button data-page="parametres" data-tip="Paramètres">
@@ -4839,7 +4843,7 @@ function getLongueurReponsesIA() { return (CURRENT_PROJECT && CURRENT_PROJECT.lo
 
 let P = {
   lots: [], months: [], moisIdx: 0, activeLot: null, search: '',
-  ordresService: [], avenants: [], tc: [], ts: [], td: [], paiements: [], photos: [], journal: [], marcheVersions: [], attHistorique: [],
+  ordresService: [], avenants: [], tc: [], ts: [], td: [], paiements: [], photos: [], journal: [], marcheVersions: [], attHistorique: [], veilleAO: [],
   charts: {}, editTarget: null
 };
 let pendingArticles = [];
@@ -5132,6 +5136,7 @@ function loadData(){
       P.journal = d.journal || [];
       P.marcheVersions = d.marcheVersions || [];
       P.attHistorique = d.attHistorique || [];
+      P.veilleAO = d.veilleAO || [];
     }
   }catch(e){}
   if(P.months.length === 0 && CURRENT_PROJECT){
@@ -5193,7 +5198,7 @@ function saveAll(){
     _sSet(projDataKey(CURRENT_PROJECT.id), JSON.stringify({
       lots: P.lots, months: P.months, moisIdx: P.moisIdx, activeLot: P.activeLot,
       ordresService: P.ordresService, avenants: P.avenants, tc: P.tc, ts: P.ts, td: P.td, pv: P.pv||[],
-      paiements: P.paiements, photos: P.photos, decompte: P.decompte, docInfo: P.docInfo, attSoumis: P.attSoumis, attPrix: P.attPrix===true, attRapports: P.attRapports||{}, garanties: P.garanties, revision: P.revision, journal: P.journal||[], marcheVersions: P.marcheVersions||[], attHistorique: P.attHistorique||[]
+      paiements: P.paiements, photos: P.photos, decompte: P.decompte, docInfo: P.docInfo, attSoumis: P.attSoumis, attPrix: P.attPrix===true, attRapports: P.attRapports||{}, garanties: P.garanties, revision: P.revision, journal: P.journal||[], marcheVersions: P.marcheVersions||[], attHistorique: P.attHistorique||[], veilleAO: P.veilleAO||[]
     }));
   } catch(e){}
   try{ syncAfterSave(); }catch(e){}
@@ -13309,6 +13314,214 @@ async function mdBuild(){
   toast('Dossier de situation N° '+nn+' généré (ATT + SIT + REC)','ok');
 }
 
+// ═══════════════ VEILLE APPELS D'OFFRES : carnet personnel de suivi des avis publiés sur Internet ═══════════════
+// Ouvrage Track n'a pas de serveur : c'est un simple fichier qui tourne dans le navigateur, et le
+// navigateur interdit par sécurité (règle CORS) à ce code de lire automatiquement le contenu d'un
+// autre site (ministères, portail des marchés publics, DZTenders...). Il ne peut donc pas aller
+// chercher lui-même les appels d'offres sur Internet. Ce module offre à la place un carnet
+// personnel : l'utilisateur consulte lui-même les sites (liens fournis ci-dessous), colle le texte
+// des annonces qui l'intéressent, l'IA locale (Ollama) peut le structurer automatiquement — en ne
+// reprenant QUE ce qui figure dans le texte collé, jamais en inventant une donnée absente — puis
+// l'utilisateur relit/complète avant d'enregistrer. Le carnet est ensuite filtrable/recherchable,
+// avec un repère visuel (couleur) selon la proximité de la date limite de dépôt.
+const VEILLE_STATUTS = {
+  a_suivre: {lbl:'À suivre', cls:'bn'},
+  depose: {lbl:'Dossier déposé', cls:'bb'},
+  gagne: {lbl:'Marché obtenu', cls:'bg'},
+  perdu: {lbl:'Non retenu', cls:'br'},
+  sans_suite: {lbl:'Sans suite / infructueux', cls:'bc'}
+};
+let _veilleEdit = null; // {idx: number|null, data:{...}} pendant l'ajout/la modification d'une annonce
+let _veilleFilter = {q:'', wilaya:'', statut:'', masquerClos:false};
+
+function veilleDeadlineInfo(dateLimite){
+  if(!dateLimite) return {txt:'—', color:'var(--tx3)'};
+  const d = new Date(dateLimite+'T00:00:00'), now = new Date(today()+'T00:00:00');
+  const days = Math.round((d-now)/86400000);
+  const txt = mdDateFR(d) + (days>=0 ? ' ('+days+' j)' : ' (dépassée)');
+  const color = days<0 ? 'var(--tx3)' : days<=7 ? 'var(--rd)' : days<=15 ? 'var(--or)' : 'var(--gn)';
+  return {txt, color};
+}
+function veilleOpenForm(idx){
+  if(!canEdit()) return;
+  const hasIdx = (idx!==undefined && idx!==null);
+  _veilleEdit = { idx: hasIdx?idx:null, data: hasIdx ? Object.assign({}, P.veilleAO[idx]) : {statut:'a_suivre'} };
+  renderApp();
+  setTimeout(function(){
+    const el = document.getElementById('veille-objet'); if(el) el.focus();
+    const panel = document.getElementById('veille-form-panel'); if(panel) panel.scrollIntoView({behavior:'smooth', block:'start'});
+  }, 30);
+}
+function veilleCloseForm(){ _veilleEdit = null; renderApp(); }
+function veilleSaveForm(){
+  if(!_veilleEdit) return;
+  const g = function(id){ const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const objet = g('veille-objet');
+  if(!objet){ toast('L\'objet de l\'annonce est obligatoire', 'err'); return; }
+  const caution = g('veille-caution');
+  const rec = {
+    id: _veilleEdit.data.id || ('ao_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7)),
+    objet: objet, wilaya: g('veille-wilaya'), secteur: g('veille-secteur'), maitreOuvrage: g('veille-mo'),
+    reference: g('veille-ref'), dateLimite: g('veille-date'), montantCaution: caution ? parseFrenchNumber(caution) : null,
+    lien: g('veille-lien'), statut: g('veille-statut') || 'a_suivre', notes: g('veille-notes'),
+    dateAjout: _veilleEdit.data.dateAjout || new Date().toISOString()
+  };
+  if(!P.veilleAO) P.veilleAO = [];
+  if(_veilleEdit.idx!==null && _veilleEdit.idx!==undefined) P.veilleAO[_veilleEdit.idx] = rec; else P.veilleAO.push(rec);
+  saveAll(); _veilleEdit = null; renderApp(); toast('Annonce enregistrée', 'ok');
+}
+function veilleDelete(idx){
+  if(!canEdit()) return;
+  if(!confirm('Supprimer cette annonce du carnet ?')) return;
+  P.veilleAO.splice(idx,1); saveAll(); renderApp(); toast('Annonce supprimée', 'ok');
+}
+function veilleSetFilter(k,v){ _veilleFilter[k]=v; renderApp(); }
+
+// Demande à l'IA locale de structurer une annonce collée. Règle stricte identique au reste
+// d'Ouvrage Track AI : l'IA ne reprend QUE ce qui figure dans le texte collé, jamais une donnée
+// inventée — tout champ absent du texte reste vide, et l'utilisateur relit avant d'enregistrer.
+async function veilleAiExtract(){
+  if(!_veilleEdit) return;
+  const ta = document.getElementById('veille-ai-paste');
+  const txt = ta ? ta.value.trim() : '';
+  if(!txt){ toast('Collez d\'abord le texte de l\'annonce ci-dessous', 'err'); return; }
+  const btn = document.getElementById('veille-ai-btn');
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Analyse en cours…'; }
+  const instruction = "Tu reçois ci-dessous le texte brut d'une annonce d'appel d'offres ou de consultation publiée en Algérie, collé par l'utilisateur. Extrais UNIQUEMENT les informations qui figurent explicitement dans ce texte et réponds STRICTEMENT avec un objet JSON (rien d'autre avant ou après, sans bloc markdown), avec exactement ces clés : {\"objet\":\"\",\"wilaya\":\"\",\"secteur\":\"\",\"maitreOuvrage\":\"\",\"reference\":\"\",\"dateLimite\":\"AAAA-MM-JJ ou vide\",\"montantCaution\":nombre ou null,\"notes\":\"\"}. Règle stricte : si une information ne figure pas clairement dans le texte, laisse la valeur vide (\"\" ou null) — n'invente JAMAIS une wilaya, une date, une référence ou un montant absent du texte. Le champ \"notes\" peut reprendre brièvement d'autres précisions utiles (lots, pièces à fournir, caution...) réellement présentes dans le texte, sans en inventer.\n\nTexte de l'annonce :\n" + txt;
+  try{
+    const res = await fetch(aiGetUrl() + '/api/chat', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ model: aiGetModel(), messages: [
+        { role:'system', content: AI_SYSTEM_PROMPT },
+        { role:'user', content: instruction }
+      ], stream:false })
+    });
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    let reply = (data.message && data.message.content) || '';
+    reply = reply.trim().replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
+    const m = reply.match(/\{[\s\S]*\}/);
+    if(!m) throw new Error('Réponse IA non structurée');
+    const j = JSON.parse(m[0]);
+    _veilleEdit.data = Object.assign({}, _veilleEdit.data, {
+      objet: j.objet || _veilleEdit.data.objet || '', wilaya: j.wilaya || '', secteur: j.secteur || '',
+      maitreOuvrage: j.maitreOuvrage || '', reference: j.reference || '',
+      dateLimite: /^\d{4}-\d{2}-\d{2}$/.test(j.dateLimite||'') ? j.dateLimite : '',
+      montantCaution: (typeof j.montantCaution === 'number') ? j.montantCaution : null,
+      notes: j.notes || ''
+    });
+    renderApp();
+    toast('Annonce analysée — relisez et complétez avant d\'enregistrer', 'ok');
+  }catch(e){
+    toast('Analyse impossible : vérifiez qu\'Ollama est installé et lancé sur cet ordinateur (menu Ouvrage Track AI → Aide)', 'err');
+  } finally {
+    const b2 = document.getElementById('veille-ai-btn'); if(b2){ b2.disabled = false; b2.textContent = '✨ Analyser avec l\'IA'; }
+  }
+}
+
+function veilleFormHtml(){
+  if(!_veilleEdit) return '';
+  const d = _veilleEdit.data;
+  const isNew = (_veilleEdit.idx===null || _veilleEdit.idx===undefined);
+  const fg = function(l,h){ return '<div class="fg"><label>'+l+'</label>'+h+'</div>'; };
+  return '<div id="veille-form-panel" class="chart-box" style="margin-bottom:16px;border-top:4px solid var(--ac)">'+
+    '<h3 style="margin:0 0 10px">'+(isNew?'Nouvelle annonce':'Modifier l\'annonce')+'</h3>'+
+    '<div style="background:var(--sd2);border-radius:8px;padding:10px 12px;margin-bottom:12px">'+
+    '<div style="font-size:12.5px;color:var(--g3);margin-bottom:6px">✨ Collez ici le texte de l\'annonce (copié depuis le site ou le journal) pour que l\'IA locale pré-remplisse le formulaire ci-dessous — à relire et compléter avant d\'enregistrer.</div>'+
+    '<textarea id="veille-ai-paste" rows="4" placeholder="Collez le texte de l\'annonce ici…" style="width:100%;padding:8px;border:1.5px solid var(--br2);border-radius:5px;font:inherit"></textarea>'+
+    '<button id="veille-ai-btn" class="btn" style="margin-top:6px" onclick="veilleAiExtract()">✨ Analyser avec l\'IA</button>'+
+    '</div>'+
+    '<div class="fr">'+fg('Objet de l\'annonce *','<input type="text" id="veille-objet" value="'+escapeHtml(d.objet||'')+'" placeholder="ex : Réalisation de 200 logements AADL — VRD">')+'</div>'+
+    '<div class="fr">'+
+      fg('Wilaya','<input type="text" id="veille-wilaya" value="'+escapeHtml(d.wilaya||'')+'" placeholder="ex : Annaba">')+
+      fg('Secteur','<input type="text" id="veille-secteur" value="'+escapeHtml(d.secteur||'')+'" placeholder="ex : Bâtiment, Travaux publics, Hydraulique…">')+
+    '</div>'+
+    '<div class="fr">'+
+      fg('Maître d\'ouvrage','<input type="text" id="veille-mo" value="'+escapeHtml(d.maitreOuvrage||'')+'" placeholder="ex : OPGI de Annaba">')+
+      fg('N° de référence','<input type="text" id="veille-ref" value="'+escapeHtml(d.reference||'')+'">')+
+    '</div>'+
+    '<div class="fr">'+
+      fg('Date limite de dépôt','<input type="date" id="veille-date" value="'+escapeHtml(d.dateLimite||'')+'">')+
+      fg('Montant de la caution de soumission (DA)','<input type="number" id="veille-caution" min="0" step="1" value="'+(d.montantCaution||'')+'">')+
+    '</div>'+
+    '<div class="fr">'+fg('Lien / source','<input type="text" id="veille-lien" value="'+escapeHtml(d.lien||'')+'" placeholder="URL ou nom du journal/site">')+
+      fg('Statut','<select id="veille-statut">'+Object.keys(VEILLE_STATUTS).map(function(k){ return '<option value="'+k+'"'+(d.statut===k?' selected':'')+'>'+VEILLE_STATUTS[k].lbl+'</option>'; }).join('')+'</select>')+
+    '</div>'+
+    fg('Notes','<textarea id="veille-notes" rows="3" style="width:100%;padding:8px;border:1.5px solid var(--br2);border-radius:5px;font:inherit">'+escapeHtml(d.notes||'')+'</textarea>')+
+    '<div style="display:flex;gap:8px;margin-top:10px">'+
+      '<button class="btn bpu" onclick="veilleSaveForm()">💾 Enregistrer</button>'+
+      '<button class="btn" onclick="veilleCloseForm()">Annuler</button>'+
+    '</div>'+
+  '</div>';
+}
+
+function veilleLinksHtml(){
+  return '<details class="tbl-wrap" style="padding:10px 14px;margin-bottom:14px">'+
+    '<summary style="cursor:pointer;font-weight:700">📍 Où chercher les appels d\'offres en Algérie</summary>'+
+    '<div style="font-size:12.5px;line-height:1.7;margin-top:8px">'+
+    '<p style="color:var(--g3);margin:0 0 8px">Consultez vous-même ces sites régulièrement, puis collez ici les annonces qui vous intéressent.</p>'+
+    '<ul style="padding-left:18px;margin:0">'+
+      '<li><strong>Portail électronique des marchés publics</strong> (nouveau portail officiel du Ministère des Finances, prévu par la loi n° 23-12 du 5 août 2023) — adresse en cours de déploiement national : recherchez "portail électronique des marchés publics Algérie" sur un moteur de recherche pour l\'adresse à jour.</li>'+
+      '<li><a href="https://commerce.gov.dz/fr/rubriques/avis-d-appel-d-offres" target="_blank" rel="noopener">commerce.gov.dz — Avis d\'appel d\'offres</a> (ministère du Commerce)</li>'+
+      '<li><a href="https://www.mdn.dz/site_principal/sommaire/appels/appels_fr.php" target="_blank" rel="noopener">mdn.dz — Appels d\'offres</a> (ministère de la Défense nationale)</li>'+
+      '<li>Chaque ministère et chaque wilaya publie en général ses propres avis sur son site officiel, souvent dans une rubrique « Avis » ou « Appels d\'offres » — recherchez le nom du ministère ou de la wilaya concerné + « avis d\'appel d\'offres ».</li>'+
+      '<li>Les quotidiens nationaux (El Moudjahid, Horizons, Le Soir d\'Algérie, El Watan, Ennahar…) publient quotidiennement des avis dans leurs éditions, parfois repris sur leur site.</li>'+
+      '<li><a href="https://web.dztenders.com" target="_blank" rel="noopener">DZTenders</a> — site privé qui regroupe des annonces de plusieurs journaux (abonnement payant, essai gratuit limité).</li>'+
+    '</ul></div></details>';
+}
+
+function rVeilleAO(){
+  const all = P.veilleAO || [];
+  let h = '<div class="sec-hdr"><h2>Veille <span>Appels d\'offres</span></h2>'+(canEdit()?'<button class="btn bpu" onclick="veilleOpenForm()">+ Nouvelle annonce</button>':'')+'</div>';
+  h += '<div class="alert ai" style="margin-bottom:14px"><span>i</span><div>Ouvrage Track n\'a pas de serveur et ne peut donc pas aller chercher elle-même les appels d\'offres sur Internet (restriction de sécurité des navigateurs). Ceci est votre carnet personnel : consultez les sites listés ci-dessous, collez les annonces intéressantes, puis filtrez/suivez-les ici.</div></div>';
+  h += veilleLinksHtml();
+  h += veilleFormHtml();
+  if(all.length===0){
+    h += '<div class="empty"><div class="ei">🔎</div><p>Aucune annonce enregistrée</p>'+(canEdit()?'<button class="btn bpu" style="margin-top:12px" onclick="veilleOpenForm()">Ajouter une annonce</button>':'')+'</div>';
+    return h;
+  }
+  h += '<div class="abar" style="margin-bottom:12px">'+
+    '<input type="text" placeholder=" Rechercher (objet, référence, maître d\'ouvrage)…" value="'+escapeHtml(_veilleFilter.q)+'" oninput="veilleSetFilter(\'q\', this.value)" style="flex:1;min-width:200px;border:1.5px solid var(--g2);border-radius:6px;padding:8px 12px">'+
+    '<input type="text" placeholder="Wilaya" value="'+escapeHtml(_veilleFilter.wilaya)+'" oninput="veilleSetFilter(\'wilaya\', this.value)" style="width:140px;border:1.5px solid var(--g2);border-radius:6px;padding:8px 12px">'+
+    '<select onchange="veilleSetFilter(\'statut\', this.value)" style="border:1.5px solid var(--g2);border-radius:6px;padding:8px 12px">'+
+      '<option value="">Tous statuts</option>'+
+      Object.keys(VEILLE_STATUTS).map(function(k){ return '<option value="'+k+'"'+(_veilleFilter.statut===k?' selected':'')+'>'+VEILLE_STATUTS[k].lbl+'</option>'; }).join('')+
+    '</select>'+
+    '<label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" '+(_veilleFilter.masquerClos?'checked':'')+' onchange="veilleSetFilter(\'masquerClos\', this.checked)"> Masquer obtenus/non retenus/sans suite</label>'+
+  '</div>';
+  const q = (_veilleFilter.q||'').toLowerCase();
+  let list = all.filter(function(r){
+    if(q && !(((r.objet||'')+' '+(r.reference||'')+' '+(r.maitreOuvrage||'')).toLowerCase().indexOf(q)>=0)) return false;
+    if(_veilleFilter.wilaya && (r.wilaya||'').toLowerCase().indexOf(_veilleFilter.wilaya.toLowerCase())<0) return false;
+    if(_veilleFilter.statut && r.statut !== _veilleFilter.statut) return false;
+    if(_veilleFilter.masquerClos && ['gagne','perdu','sans_suite'].indexOf(r.statut)>=0) return false;
+    return true;
+  });
+  list = list.slice().sort(function(a,b){
+    if(!a.dateLimite) return 1; if(!b.dateLimite) return -1;
+    return a.dateLimite < b.dateLimite ? -1 : a.dateLimite > b.dateLimite ? 1 : 0;
+  });
+  if(list.length===0){
+    h += '<div class="empty"><div class="ei">🔎</div><p>Aucune annonce ne correspond à ces filtres</p></div>';
+    return h;
+  }
+  h += '<div class="tbl-wrap"><table><thead><tr><th>Objet</th><th>Wilaya</th><th>Secteur</th><th>Maître d\'ouvrage</th><th>Date limite</th><th>Statut</th><th></th></tr></thead><tbody>';
+  list.forEach(function(r){
+    const i = all.indexOf(r);
+    const dl = veilleDeadlineInfo(r.dateLimite);
+    const st = VEILLE_STATUTS[r.statut] || VEILLE_STATUTS.a_suivre;
+    const lienHref = /^https?:\/\//.test(r.lien||'') ? r.lien : '';
+    h += '<tr><td style="max-width:260px"><strong>'+escapeHtml(r.objet||'')+'</strong>'+
+      (r.reference?'<div style="font-size:10.5px;color:var(--g3)">Réf. '+escapeHtml(r.reference)+'</div>':'')+
+      (r.lien?'<div style="font-size:10.5px">'+(lienHref?'<a href="'+escapeHtml(lienHref)+'" target="_blank" rel="noopener">'+escapeHtml(r.lien)+'</a>':escapeHtml(r.lien))+'</div>':'')+
+      '</td><td>'+escapeHtml(r.wilaya||'—')+'</td><td>'+escapeHtml(r.secteur||'—')+'</td><td>'+escapeHtml(r.maitreOuvrage||'—')+'</td>'+
+      '<td style="color:'+dl.color+';font-weight:700">'+dl.txt+'</td><td><span class="badge '+st.cls+'">'+st.lbl+'</span></td>'+
+      '<td style="white-space:nowrap">'+(canEdit()?('<button class="btn bot bsm" onclick="veilleOpenForm('+i+')">Modifier</button> <button class="btn bot bsm" onclick="veilleDelete('+i+')" style="color:var(--rd)">✕</button>'):'')+'</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  return h;
+}
+
 // ═══════════════ PROFIL « ATTACHEMENT » : saisie des quantités + validation par le Responsable ═══════════════
 const ATT_PAGES = ['attachement','lots','photos'];
 function attStore(){ if(!P.attSoumis) P.attSoumis = {}; return P.attSoumis; }
@@ -14222,11 +14435,11 @@ function renderApp(){
     b.classList.toggle('active', b.dataset.page===PAGE);
   });
   // Titre page
-  const PAGE_TITLES = {dashboard:'Tableau de Bord',lots:'Lots & Articles',recap:'Récapitulatif',photos:'Photos Chantier',os:'Ordres de Service',avenants:'Avenants',desengagements:'Articles Désengagés',ts:'Travaux Supplémentaires',pv:'Travaux en Plus-value',revision:'Révision des Prix',tc:'Travaux Complémentaires',td:'Travaux à Déduire',situations:'Situations Mensuelles',paiements:'Paiements',attachement:'Saisie de l\'attachement',validation:'Attachements à valider',decompte:'Décompte / DGD',export:'Import / Export',bpudqe:'BPU / DQE — Remplissage',ai:'Ouvrage Track AI',parametres:'Paramètres'};
+  const PAGE_TITLES = {dashboard:'Tableau de Bord',lots:'Lots & Articles',recap:'Récapitulatif',photos:'Photos Chantier',os:'Ordres de Service',avenants:'Avenants',desengagements:'Articles Désengagés',ts:'Travaux Supplémentaires',pv:'Travaux en Plus-value',revision:'Révision des Prix',tc:'Travaux Complémentaires',td:'Travaux à Déduire',situations:'Situations Mensuelles',paiements:'Paiements',attachement:'Saisie de l\'attachement',validation:'Attachements à valider',decompte:'Décompte / DGD',export:'Import / Export',bpudqe:'BPU / DQE — Remplissage',ai:'Ouvrage Track AI',veilleAO:'Veille Appels d\'offres',parametres:'Paramètres'};
   const t = document.getElementById('topbar-page-title');
   if(t) t.textContent = PAGE_TITLES[PAGE] || 'Application';
   const el=document.getElementById('app');
-  const pages={dashboard:rDashboard, lots:rLots, recap:rRecap, photos:rPhotos, os:rOS, avenants:rAvenants, desengagements:rDesengagements, ts:rTS, pv:rPV, revision:rRevision, tc:rTC, td:rTD, situations:rSituations, paiements:rPaiements, attachement:rAttachement, validation:rValidation, decompte:rDecompte, export:rExport, bpudqe:function(){return '';}, ai:function(){return '';}, parametres:rParametres};
+  const pages={dashboard:rDashboard, lots:rLots, recap:rRecap, photos:rPhotos, os:rOS, avenants:rAvenants, desengagements:rDesengagements, ts:rTS, pv:rPV, revision:rRevision, tc:rTC, td:rTD, situations:rSituations, paiements:rPaiements, attachement:rAttachement, validation:rValidation, decompte:rDecompte, export:rExport, bpudqe:function(){return '';}, ai:function(){return '';}, veilleAO:rVeilleAO, parametres:rParametres};
   el.innerHTML=(['ts','tc','td','pv','desengagements'].indexOf(PAGE) >= 0 ? avBanner() : '') + (pages[PAGE]||rDashboard)();
   bpuHostSync();
   if(PAGE==='bpudqe') return;
