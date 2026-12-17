@@ -1,0 +1,30 @@
+name: Publier la version Web (PWA, dont iPhone/iPad)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'www/**'
+      - 'telecharger.html'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Préparer le site (dernière version de l'application + page de téléchargement)
+        run: |
+          mkdir -p site
+          cp -r www/* site/
+          f=$(ls site/app_v*.html 2>/dev/null | sort -V | tail -1)
+          if [ -n "$f" ]; then cp "$f" site/index.html; echo "Version utilisée : $f"; fi
+          rm -f site/app_v*.html
+          find site -maxdepth 1 -name 'index (*).html' -delete
+          cp telecharger.html site/telecharger.html
+      - name: Publier sur la branche gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages

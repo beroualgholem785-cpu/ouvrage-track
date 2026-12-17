@@ -33,6 +33,7 @@ small{color:var(--mut)}
     <p id="msg">Choisissez votre appareil pour télécharger l'application.</p>
     <a id="bA" class="b g" href="https://github.com/beroualgholem785-cpu/ouvrage-track/releases/latest/download/OuvrageTrack.apk">📱 Télécharger pour Android</a>
     <a id="bW" class="b" href="https://github.com/beroualgholem785-cpu/ouvrage-track/releases/latest/download/OuvrageTrack_Windows.zip">💻 Télécharger pour Windows (PC)</a>
+    <a id="bI" class="b" href="https://beroualgholem785-cpu.github.io/ouvrage-track/">🍎 Ouvrir pour iPhone / iPad</a>
   </div>
 
   <div id="iA" class="c hide">
@@ -55,15 +56,21 @@ small{color:var(--mut)}
   </div>
 
   <div id="iI" class="c hide">
-    <b>iPhone / iPad</b>
-    <p>Il n'existe pas de fichier d'installation pour iPhone. Contactez votre responsable pour obtenir l'accès.</p>
+    <b>Installer sur iPhone / iPad</b>
+    <ol>
+      <li>Ouvrez ce lien dans <b>Safari</b> (pas Chrome) si ce n'est pas déjà fait.</li>
+      <li>Touchez le bouton <b>Partager</b> (le carré avec une flèche vers le haut, en bas de l'écran).</li>
+      <li>Choisissez <b>« Sur l'écran d'accueil »</b>, puis <b>« Ajouter »</b> en haut à droite.</li>
+      <li>Ouvrez « Ouvrage Track » depuis l'écran d'accueil : elle s'ouvre en plein écran comme une vraie application.</li>
+    </ol>
+    <p><small>Il n'existe pas de fichier d'installation classique pour iPhone (Apple ne l'autorise pas en dehors de l'App Store) — cette méthode installe l'application web officielle de la même façon.</small></p>
   </div>
 </div>
 <script>
 (function(){
   var ua = navigator.userAgent || '';
   var android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua), win = /Windows/i.test(ua) && !android;
-  var bA = document.getElementById('bA'), bW = document.getElementById('bW'), msg = document.getElementById('msg');
+  var bA = document.getElementById('bA'), bW = document.getElementById('bW'), bI = document.getElementById('bI'), msg = document.getElementById('msg');
   // Les liens suivent automatiquement le nom du dépôt (si vous le renommez, rien à modifier)
   function relUrl(host, path){
     var m = /^([^.]+)\.github\.io$/i.exec(host||''); var seg = (path||'').split('/').filter(Boolean)[0];
@@ -73,16 +80,16 @@ small{color:var(--mut)}
   if(base){ bA.href = base + 'OuvrageTrack.apk'; bW.href = base + 'OuvrageTrack_Windows.zip'; }
   function show(id){ document.getElementById(id).classList.remove('hide'); }
   if(android){
-    bW.className = 'b s'; bA.classList.add('hl'); show('iA');
+    bW.className = 'b s'; bI.className = 'b s'; bA.classList.add('hl'); show('iA');
     msg.textContent = 'Téléchargement de la version Android…';
     setTimeout(function(){ location.href = bA.href; }, 1200);
   } else if(win){
-    bA.className = 'b s'; bW.classList.add('hl'); show('iW');
+    bA.className = 'b s'; bI.className = 'b s'; bW.classList.add('hl'); show('iW');
     msg.textContent = 'Téléchargement de la version Windows…';
     setTimeout(function(){ location.href = bW.href; }, 1200);
   } else if(ios){
-    bA.className = 'b s'; bW.className = 'b s'; show('iI');
-    msg.textContent = 'Votre appareil n\'est pas pris en charge par ce téléchargement.';
+    bA.className = 'b s'; bW.className = 'b s'; bI.classList.add('hl'); show('iI');
+    msg.textContent = 'Ouvrez Ouvrage Track dans Safari, puis ajoutez-la à l\'écran d\'accueil.';
   }
 })();
 </script>
