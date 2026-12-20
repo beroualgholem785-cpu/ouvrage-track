@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-19';
+    var __OT_BUILD = '2026-12-20';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -4954,7 +4954,7 @@ function renderProjScreen(){
   const projects = loadProjects();
   const container = document.getElementById('proj-list');
   if(!container) return;
-  if(projects.length === 0){
+  if(projects.length === 0 && !(isAdminAccount() && _myCloudProjets && Object.keys(_myCloudProjets).length)){
     container.innerHTML = `<div style="text-align:center;padding:20px;color:var(--g3);font-size:12px"><div style="font-size:36px;margin-bottom:8px"></div><p>Aucun projet enregistré.<br>Créez votre premier projet ci-dessous.</p></div>`;
     return;
   }
@@ -4967,6 +4967,17 @@ function renderProjScreen(){
       <div class="pi-right"><button class="proj-del-btn-gray" onclick="event.stopPropagation();deleteProject('${p.id}')" title="Supprimer ce projet">Supprimer</button><button class="btn bp1 bsm" onclick="event.stopPropagation();selectProject('${p.id}')">Ouvrir →</button></div>
     </div>`;
   }).join('');
+  if(isAdminAccount() && _myCloudProjets){
+    const localIds = projects.map(function(p){ return p.id; });
+    const cloudOnly = Object.keys(_myCloudProjets).filter(function(pid){ return localIds.indexOf(pid) < 0; });
+    if(cloudOnly.length){
+      container.innerHTML += '<div style="margin-top:16px;padding-top:16px;border-top:1px dashed var(--br)"><p style="font-size:11px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Projets sur vos autres appareils</p>' +
+        cloudOnly.map(function(pid){
+          const info = _myCloudProjets[pid] || {};
+          return '<div class="proj-item" style="display:flex;justify-content:space-between;align-items:center"><div class="pi-left"><div class="pi-icon"></div><div class="pi-name">' + escapeHtml(info.name||'Projet') + '</div></div><button class="btn bgd bsm" onclick="syncRecupererProjet(\'' + pid + '\')">⬇ Récupérer</button></div>';
+        }).join('') + '</div>';
+    }
+  }
 }
 
 async function createProject(){
@@ -5451,6 +5462,7 @@ async function empDoLogin(){
     await subCheck();
     hideEmpLogin();
     renderProjScreen();
+    syncRefreshMyCloudList();
   }catch(e){
     errEl.textContent = 'Connexion impossible — vérifiez votre email et votre mot de passe.';
   } finally {
@@ -5469,6 +5481,7 @@ async function authBootCheck(){
   if(AUTH_SESSION){
     await subCheck();
     hideEmpLogin();
+    syncRefreshMyCloudList();
   } else {
     showEmpLogin();
   }
@@ -14364,8 +14377,73 @@ async function syncJoin(){
   const joined = CURRENT_PROJECT; P = { lots:[], months:[], moisIdx:0, activeLot:null, search:'', ordresService:[], avenants:[], tc:[], ts:[], td:[], pv:[], paiements:[], photos:[], charts:{}, editTarget:null };
   CURRENT_PROJECT = prevCP; try{ renderProjScreen(); }catch(e){}
 }
+function syncGenCodeStr(){ const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s=''; const r = crypto.getRandomValues(new Uint8Array(14)); r.forEach(function(v){ s += a[v % a.length]; }); return s; }
+async function syncMyProjetsUrl(path){ const t = await authEnsureToken(); return FB_DB_URL.replace(/\/+$/,'') + '/comptes/' + AUTH_SESSION.uid + '/projets' + (path?'/'+path:'') + '.json?auth=' + encodeURIComponent(t); }
+async function myCloudProjetSet(projectId, info){ const u = await syncMyProjetsUrl(projectId); const r = await fetch(u, {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(info)}); if(!r.ok) throw new Error('HTTP '+r.status); }
+async function myCloudProjetDel(projectId){ const u = await syncMyProjetsUrl(projectId); await fetch(u, {method:'DELETE'}); }
+async function myCloudProjetsList(){ const u = await syncMyProjetsUrl(''); const r = await fetch(u); if(!r.ok) throw new Error('HTTP '+r.status); const d = await r.json(); return d || {}; }
+let _myCloudProjets = null;
+async function syncRefreshMyCloudList(){
+  if(!isAdminAccount()) return;
+  try{ _myCloudProjets = await myCloudProjetsList(); }catch(e){ _myCloudProjets = null; }
+  try{ renderProjScreen(); }catch(e){}
+}
+async function syncEnableAuto(){
+  if(!canEdit()) return;
+  const code = syncGenCodeStr();
+  const c = {url: FB_DB_URL, code: code, room: await syncRoom(code), on:true, st:syncStNew()}; c.st.dirty = true;
+  SYNC._cfg = c; SYNC._cfgId = CURRENT_PROJECT.id;
+  try{
+    await syncEnsureKey(); await syncGet('ver');
+    await syncPut('ver/ping', Date.now());
+    await myCloudProjetSet(CURRENT_PROJECT.id, {code: code, name: CURRENT_PROJECT.name});
+  }catch(e){ SYNC._cfg = null; toast('Connexion impossible : ' + e.message, 'err', 6000); return; }
+  c.st.mainHash = ''; syncSave(c);
+  syncStart(); syncAfterSave(); toast('Ce projet suit maintenant votre compte sur tous vos appareils ✓', 'ok'); renderApp();
+}
+function syncDisableAuto(){
+  if(!confirm('Ne plus synchroniser ce projet avec votre compte ?')) return;
+  syncStop(); _sDel(syncKeyName()); SYNC._cfg = null;
+  if(CURRENT_PROJECT) myCloudProjetDel(CURRENT_PROJECT.id).catch(function(){});
+  toast('Synchronisation désactivée', 'ok'); renderApp();
+}
+async function syncRecupererProjet(pid){
+  const info = _myCloudProjets && _myCloudProjets[pid]; if(!info) return;
+  const prevCP = CURRENT_PROJECT;
+  const proj = {id: pid, name: info.name || 'Projet', moa:'', wilaya:'', entreprise:'', debut:today(), duree:12, tva:0.19, desc:'', createdAt:new Date().toISOString()};
+  CURRENT_PROJECT = proj;
+  const c = {url: FB_DB_URL, code: info.code, room: await syncRoom(info.code), on:true, joined:true, st:syncStNew()};
+  SYNC._cfg = c; SYNC._cfgId = proj.id;
+  try{
+    toast('Récupération…', '', 1500);
+    await syncEnsureKey(); const ver = (await syncGet('ver')) || {};
+    if(!ver.main) throw new Error('Aucune donnée trouvée pour ce projet');
+    const pl = loadProjects(); pl.push(proj); saveProjects(pl); syncSave(c);
+    const raw = await syncGet('main'); syncApplyMain(await syncDec(raw), ver.main);
+    P = { lots:[], months:[], moisIdx:0, activeLot:null, search:'', ordresService:[], avenants:[], tc:[], ts:[], td:[], pv:[], paiements:[], photos:[], charts:{}, editTarget:null };
+    loadData(); await syncPullPhotos(ver); await syncAtt(ver); syncStoreField('photos', P.photos);
+    toast('Projet « ' + proj.name + ' » récupéré ✓', 'ok', 5000);
+  }catch(e){
+    const pl = loadProjects().filter(function(p){return p.id !== pid;}); saveProjects(pl); _sDel(syncKeyName()); _sDel(projDataKey(pid)); _sDel(syncPwKey(pid));
+    SYNC._cfg = null; toast('Impossible de récupérer : ' + e.message, 'err', 7000); CURRENT_PROJECT = prevCP; try{ renderProjScreen(); }catch(e2){} return;
+  }
+  CURRENT_PROJECT = prevCP;
+  try{ renderProjScreen(); }catch(e){}
+}
 function syncBox(){
   if(!canEdit()) return '';
+  if(isAdminAccount()){
+    const c2 = syncCfg();
+    let h2 = '<div class="chart-box" style="border:2px solid var(--gd);grid-column:1/-1"><h3>☁ Mes projets sur tous mes appareils</h3>';
+    if(c2 && c2.on){
+      h2 += '<p style="font-size:12px;margin:4px 0 10px">Ce projet est <b style="color:var(--gn)">partagé entre vos appareils</b> (connectés avec votre compte admin) — ' + (SYNC.err ? '<span style="color:var(--rd)">hors ligne</span>' : (SYNC.lastOk ? 'dernière synchronisation à ' + new Date(SYNC.lastOk).toLocaleTimeString('fr-FR') : 'en cours…')) + '.</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="syncKick(50)">↻ Synchroniser maintenant</button><button class="btn bdn" onclick="syncDisableAuto()">Ne plus partager</button></div>';
+    } else {
+      h2 += '<p style="font-size:12px;margin:4px 0 10px">Activez ceci pour retrouver automatiquement ce projet sur tous vos appareils connectés avec votre compte admin — aucune adresse ni code à saisir.</p>' +
+        '<button class="btn bgd" onclick="syncEnableAuto()">Partager ce projet entre mes appareils</button>';
+    }
+    return h2 + '</div>';
+  }
   const c = syncCfg(); const inp = 'width:100%;padding:8px;border:1.5px solid var(--g2);border-radius:6px;margin-bottom:8px';
   let h = '<div class="chart-box" style="border:2px solid var(--gd);grid-column:1/-1"><h3>☁ Synchronisation entre appareils (PC, téléphone)</h3>';
   if(c && c.on){
