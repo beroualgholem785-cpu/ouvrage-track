@@ -62,7 +62,7 @@ window.otDecorate=function(el){
    '<path class="line" d="M0 370 C150 350 250 310 380 295 S600 225 720 185 S980 95 1200 45"/></svg>';
   el.insertBefore(d,el.firstChild);
 };
-document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.getElementById('proj-screen')); otDecorate(document.getElementById('login-screen')); otDecorate(document.getElementById('emp-login-screen')); });
+document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.getElementById('proj-screen')); otDecorate(document.getElementById('login-screen')); });
 </script>
 
 <title>Ouvrage Track</title>
@@ -93,7 +93,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-20';
+    var __OT_BUILD = '2026-12-21';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
