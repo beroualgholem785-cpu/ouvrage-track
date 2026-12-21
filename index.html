@@ -93,7 +93,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-21';
+    var __OT_BUILD = '2026-12-21b';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -154,10 +154,10 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
 </script>
-<script src="libs/chart.umd.min.js"></script>
-<script src="libs/jspdf.umd.min.js"></script>
-<script src="libs/jspdf.plugin.autotable.min.js"></script>
-<script src="libs/docx.umd.js"></script>
+<script src="libs/chart.umd.min.js" defer></script>
+<script src="libs/jspdf.umd.min.js" defer></script>
+<script src="libs/jspdf.plugin.autotable.min.js" defer></script>
+<script src="libs/docx.umd.js" defer></script>
 <!-- Désactiver les Web Workers sur file:// — nécessaire pour les fichiers locaux -->
 <script>
 // Sur une page ouverte en file:// (double-clic sur le fichier), toute tentative de créer un
@@ -181,10 +181,10 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   } catch(e) {}
 })();
 </script>
-<script src="libs/xlsx.full.min.js"></script>
-<script src="libs/xlsx-js-style.bundle.js"></script>
-<script src="libs/exceljs.min.js"></script>
-<script src="libs/pptxgen.bundle.js"></script>
+<script src="libs/xlsx.full.min.js" defer></script>
+<script src="libs/xlsx-js-style.bundle.js" defer></script>
+<script src="libs/exceljs.min.js" defer></script>
+<script src="libs/pptxgen.bundle.js" defer></script>
 <style>
 :root{
   --sb:#1c2b45;--sb2:#243659;--sb3:#2d4272;--sb-t:rgba(255,255,255,.06);
