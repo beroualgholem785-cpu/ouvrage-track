@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-22c';
+    var __OT_BUILD = '2026-12-22d';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -2111,6 +2111,12 @@ const SUB_GRACE_DAYS = 7;
 let AUTH_SESSION = null;
 let _subReadOnly = false;
 let _subInfo = null;
+// ═══ Compte personnel du client (projets entre ses appareils, via SA PROPRE base Firebase) ═══
+const OWN_FB_KEY = 'ouvrage_track_own_firebase_v1';
+const OWN_AUTH_KEY = 'ouvrage_track_own_auth_v1';
+let OWN_FB_CFG = null;
+let OWN_AUTH = null;
+let _ownCloudProjets = null;
 let SELECTED_ROLE = null;
 let PAGE = 'dashboard';
 // Permet à l'outil BPU/DQE (chargé dans un iframe) de savoir quel projet est
@@ -4954,7 +4960,7 @@ function renderProjScreen(){
   const projects = loadProjects();
   const container = document.getElementById('proj-list');
   if(!container) return;
-  if(projects.length === 0 && !(isAdminAccount() && _myCloudProjets && Object.keys(_myCloudProjets).length)){
+  if(projects.length === 0 && !(isAdminAccount() && _myCloudProjets && Object.keys(_myCloudProjets).length) && !(_ownCloudProjets && Object.keys(_ownCloudProjets).length)){
     container.innerHTML = `<div style="text-align:center;padding:20px;color:var(--g3);font-size:12px"><div style="font-size:36px;margin-bottom:8px"></div><p>Aucun projet enregistré.<br>Créez votre premier projet ci-dessous.</p></div>`;
     return;
   }
@@ -4975,6 +4981,17 @@ function renderProjScreen(){
         cloudOnly.map(function(pid){
           const info = _myCloudProjets[pid] || {};
           return '<div class="proj-item" style="display:flex;justify-content:space-between;align-items:center"><div class="pi-left"><div class="pi-icon"></div><div class="pi-name">' + escapeHtml(info.name||'Projet') + '</div></div><button class="btn bgd bsm" onclick="syncRecupererProjet(\'' + pid + '\')">⬇ Récupérer</button></div>';
+        }).join('') + '</div>';
+    }
+  }
+  if(_ownCloudProjets){
+    const localIds2 = projects.map(function(p){ return p.id; });
+    const cloudOnly2 = Object.keys(_ownCloudProjets).filter(function(pid){ return localIds2.indexOf(pid) < 0; });
+    if(cloudOnly2.length){
+      container.innerHTML += '<div style="margin-top:16px;padding-top:16px;border-top:1px dashed var(--br)"><p style="font-size:11px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Projets sur vos autres appareils (compte personnel)</p>' +
+        cloudOnly2.map(function(pid){
+          const info = _ownCloudProjets[pid] || {};
+          return '<div class="proj-item" style="display:flex;justify-content:space-between;align-items:center"><div class="pi-left"><div class="pi-icon"></div><div class="pi-name">' + escapeHtml(info.name||'Projet') + '</div></div><button class="btn bgd bsm" onclick="ownSyncRecupererProjet(\'' + pid + '\')">⬇ Récupérer</button></div>';
         }).join('') + '</div>';
     }
   }
@@ -5477,6 +5494,9 @@ function empLogout(){
   showEmpLogin();
 }
 async function authBootCheck(){
+  OWN_FB_CFG = ownFbLoad();
+  OWN_AUTH = ownAuthLoad();
+  if(OWN_AUTH && OWN_FB_CFG) ownSyncRefreshCloudList();
   AUTH_SESSION = authLoad();
   if(AUTH_SESSION){
     await subCheck();
@@ -14355,6 +14375,7 @@ async function syncEnable(){
 function syncDisable(){ if(!confirm('Désactiver la synchronisation sur cet appareil ? (les données restent ici ; la base en ligne n\'est pas effacée)')) return; syncStop(); _sDel(syncKeyName()); SYNC._cfg = null; toast('Synchronisation désactivée', 'ok'); renderApp(); }
 function syncCopyInvite(){ const c = syncCfg(); if(!c) return; const t = syncMakeInvite(c); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ toast('Invitation copiée — envoyez-la à votre collègue (WhatsApp, SMS…)', 'ok', 5000); }, function(){ prompt('Copiez ce code d\'invitation :', t); }); }
 function syncCopyRules(){ const t = '{"rules":{".read":false,".write":false,"p":{"$room":{".read":true,".write":true}}}}'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ toast('Règles copiées', 'ok'); }, function(){ prompt('Copiez ces règles :', t); }); }
+function ownCopyRules(){ const t = '{"rules":{"p":{"$room":{".read":true,".write":true}},"comptes":{"$uid":{".read":"auth != null && auth.uid === $uid",".write":"auth != null && auth.uid === $uid"}}}}'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ toast('Règles copiées', 'ok'); }, function(){ prompt('Copiez ces règles :', t); }); }
 async function syncJoin(){
   const inv = syncParseInvite(prompt('Collez ici le code d\'invitation envoyé par le Responsable :')); if(!inv){ toast('Code d\'invitation invalide', 'err'); return; }
   const url = syncNormUrl(inv.u), code = inv.c;
@@ -14376,6 +14397,129 @@ async function syncJoin(){
   }
   const joined = CURRENT_PROJECT; P = { lots:[], months:[], moisIdx:0, activeLot:null, search:'', ordresService:[], avenants:[], tc:[], ts:[], td:[], pv:[], paiements:[], photos:[], charts:{}, editTarget:null };
   CURRENT_PROJECT = prevCP; try{ renderProjScreen(); }catch(e){}
+}
+// ═══ Compte personnel du client : même principe que le compte admin, mais sur SA PROPRE base Firebase ═══
+function ownFbLoad(){ try{ const r = _sGet(OWN_FB_KEY); return r ? JSON.parse(r) : null; }catch(e){ return null; } }
+function ownFbSave(cfg){ OWN_FB_CFG = cfg; try{ _sSet(OWN_FB_KEY, JSON.stringify(cfg)); }catch(e){} }
+function ownFbClear(){ OWN_FB_CFG = null; try{ _sDel(OWN_FB_KEY); }catch(e){} }
+function ownAuthLoad(){ try{ const r = _sGet(OWN_AUTH_KEY); return r ? JSON.parse(r) : null; }catch(e){ return null; } }
+function ownAuthSave(s){ OWN_AUTH = s; try{ _sSet(OWN_AUTH_KEY, JSON.stringify(s)); }catch(e){} }
+function ownAuthClear(){ OWN_AUTH = null; try{ _sDel(OWN_AUTH_KEY); }catch(e){} }
+async function ownFbSignIn(email, password){
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + OWN_FB_CFG.apiKey, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email:email, password:password, returnSecureToken:true})
+  });
+  const d = await r.json();
+  if(!r.ok) throw new Error((d.error && d.error.message) || 'Connexion impossible');
+  return d;
+}
+async function ownFbSignUp(email, password){
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + OWN_FB_CFG.apiKey, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email:email, password:password, returnSecureToken:true})
+  });
+  const d = await r.json();
+  if(!r.ok) throw new Error((d.error && d.error.message) || 'Création impossible');
+  return d;
+}
+async function ownFbRefresh(refreshToken){
+  const r = await fetch('https://securetoken.googleapis.com/v1/token?key=' + OWN_FB_CFG.apiKey, {
+    method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refreshToken)
+  });
+  const d = await r.json();
+  if(!r.ok) throw new Error('refresh_failed');
+  return d;
+}
+async function ownAuthEnsureToken(){
+  if(!OWN_AUTH || !OWN_FB_CFG) return null;
+  if(OWN_AUTH.expiresAt - Date.now() > 60000) return OWN_AUTH.idToken;
+  try{
+    const d = await ownFbRefresh(OWN_AUTH.refreshToken);
+    OWN_AUTH.idToken = d.id_token; OWN_AUTH.refreshToken = d.refresh_token;
+    OWN_AUTH.expiresAt = Date.now() + (parseInt(d.expires_in,10)*1000);
+    ownAuthSave(OWN_AUTH);
+  }catch(e){}
+  return OWN_AUTH.idToken;
+}
+async function ownCloudProjetsUrl(path){ const t = await ownAuthEnsureToken(); return OWN_FB_CFG.dbUrl.replace(/\/+$/,'') + '/comptes/' + OWN_AUTH.uid + '/projets' + (path?'/'+path:'') + '.json?auth=' + encodeURIComponent(t); }
+async function ownCloudProjetSet(projectId, info){ const u = await ownCloudProjetsUrl(projectId); const r = await fetch(u, {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(info)}); if(!r.ok) throw new Error('HTTP '+r.status); }
+async function ownCloudProjetDel(projectId){ const u = await ownCloudProjetsUrl(projectId); await fetch(u, {method:'DELETE'}); }
+async function ownCloudProjetsList(){ const u = await ownCloudProjetsUrl(''); const r = await fetch(u); if(!r.ok) throw new Error('HTTP '+r.status); const d = await r.json(); return d || {}; }
+async function ownSyncRefreshCloudList(){
+  if(!OWN_AUTH || !OWN_FB_CFG) return;
+  try{ _ownCloudProjets = await ownCloudProjetsList(); }catch(e){ _ownCloudProjets = null; }
+  try{ renderProjScreen(); }catch(e){}
+}
+function ownFbConfigureSave(){
+  const url = (document.getElementById('own-fb-url').value || '').trim();
+  const key = (document.getElementById('own-fb-key').value || '').trim();
+  if(!url || !key){ toast('Renseignez l\'adresse de la base et la clé API', 'err'); return; }
+  ownFbSave({dbUrl: url, apiKey: key});
+  toast('Configuration enregistrée ✓', 'ok'); renderApp();
+}
+function ownFbReconfigurer(){
+  if(!confirm('Reconfigurer votre compte personnel ? Vous serez déconnecté.')) return;
+  ownAuthClear(); ownFbClear(); _ownCloudProjets = null; toast('Configuration réinitialisée', 'ok'); renderApp();
+}
+async function ownDoAuth(mode){
+  const email = (document.getElementById('own-email').value || '').trim();
+  const pw = document.getElementById('own-pw').value || '';
+  const errEl = document.getElementById('own-login-err'); if(errEl) errEl.textContent = '';
+  if(!email || !pw){ if(errEl) errEl.textContent = 'Email et mot de passe requis'; return; }
+  try{
+    const d = mode === 'signup' ? await ownFbSignUp(email, pw) : await ownFbSignIn(email, pw);
+    ownAuthSave({uid: d.localId, idToken: d.idToken, refreshToken: d.refreshToken, expiresAt: Date.now() + (parseInt(d.expiresIn,10)*1000), email: email});
+    toast(mode === 'signup' ? 'Compte créé ✓' : 'Connecté ✓', 'ok');
+    await ownSyncRefreshCloudList(); renderApp();
+  }catch(e){ if(errEl) errEl.textContent = e.message; }
+}
+function ownLogout(){
+  if(!confirm('Se déconnecter de votre compte personnel ?')) return;
+  ownAuthClear(); _ownCloudProjets = null; toast('Déconnecté', 'ok'); renderApp();
+}
+async function ownSyncEnableAuto(){
+  if(!canEdit() || !OWN_AUTH) return;
+  const code = syncGenCodeStr();
+  const c = {url: OWN_FB_CFG.dbUrl, code: code, room: await syncRoom(code), on:true, st:syncStNew()}; c.st.dirty = true;
+  SYNC._cfg = c; SYNC._cfgId = CURRENT_PROJECT.id;
+  try{
+    await syncEnsureKey(); await syncGet('ver');
+    await syncPut('ver/ping', Date.now());
+    await ownCloudProjetSet(CURRENT_PROJECT.id, {code: code, name: CURRENT_PROJECT.name});
+  }catch(e){ SYNC._cfg = null; toast('Connexion impossible : ' + e.message, 'err', 6000); return; }
+  c.st.mainHash = ''; syncSave(c);
+  syncStart(); syncAfterSave(); toast('Ce projet suit maintenant votre compte sur tous vos appareils ✓', 'ok'); renderApp();
+}
+function ownSyncDisableAuto(){
+  if(!confirm('Ne plus synchroniser ce projet avec votre compte ?')) return;
+  syncStop(); _sDel(syncKeyName()); SYNC._cfg = null;
+  if(CURRENT_PROJECT) ownCloudProjetDel(CURRENT_PROJECT.id).catch(function(){});
+  toast('Synchronisation désactivée', 'ok'); renderApp();
+}
+async function ownSyncRecupererProjet(pid){
+  const info = _ownCloudProjets && _ownCloudProjets[pid]; if(!info) return;
+  const prevCP = CURRENT_PROJECT;
+  const proj = {id: pid, name: info.name || 'Projet', moa:'', wilaya:'', entreprise:'', debut:today(), duree:12, tva:0.19, desc:'', createdAt:new Date().toISOString()};
+  CURRENT_PROJECT = proj;
+  const c = {url: OWN_FB_CFG.dbUrl, code: info.code, room: await syncRoom(info.code), on:true, joined:true, st:syncStNew()};
+  SYNC._cfg = c; SYNC._cfgId = proj.id;
+  try{
+    toast('Récupération…', '', 1500);
+    await syncEnsureKey(); const ver = (await syncGet('ver')) || {};
+    if(!ver.main) throw new Error('Aucune donnée trouvée pour ce projet');
+    const pl = loadProjects(); pl.push(proj); saveProjects(pl); syncSave(c);
+    const raw = await syncGet('main'); syncApplyMain(await syncDec(raw), ver.main);
+    P = { lots:[], months:[], moisIdx:0, activeLot:null, search:'', ordresService:[], avenants:[], tc:[], ts:[], td:[], pv:[], paiements:[], photos:[], charts:{}, editTarget:null };
+    loadData(); await syncPullPhotos(ver); await syncAtt(ver); syncStoreField('photos', P.photos);
+    toast('Projet « ' + proj.name + ' » récupéré ✓', 'ok', 5000);
+  }catch(e){
+    const pl = loadProjects().filter(function(p){return p.id !== pid;}); saveProjects(pl); _sDel(syncKeyName()); _sDel(projDataKey(pid)); _sDel(syncPwKey(pid));
+    SYNC._cfg = null; toast('Impossible de récupérer : ' + e.message, 'err', 7000); CURRENT_PROJECT = prevCP; try{ renderProjScreen(); }catch(e2){} return;
+  }
+  CURRENT_PROJECT = prevCP;
+  try{ renderProjScreen(); }catch(e){}
 }
 function syncGenCodeStr(){ const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s=''; const r = crypto.getRandomValues(new Uint8Array(14)); r.forEach(function(v){ s += a[v % a.length]; }); return s; }
 async function syncMyProjetsUrl(path){ const t = await authEnsureToken(); return FB_DB_URL.replace(/\/+$/,'') + '/comptes/' + AUTH_SESSION.uid + '/projets' + (path?'/'+path:'') + '.json?auth=' + encodeURIComponent(t); }
@@ -14430,6 +14574,54 @@ async function syncRecupererProjet(pid){
   CURRENT_PROJECT = prevCP;
   try{ renderProjScreen(); }catch(e){}
 }
+function ownAccountBox(){
+  const inp = 'width:100%;padding:8px;border:1.5px solid var(--g2);border-radius:6px;margin-bottom:8px';
+  let h = '<div class="chart-box" style="border:2px solid var(--gd);grid-column:1/-1"><h3>☁ Mon compte personnel (optionnel)</h3>';
+  if(!OWN_FB_CFG){
+    h += '<p style="font-size:12px;margin:4px 0 10px">Créez un compte personnel pour retrouver automatiquement vos projets sur tous vos appareils (PC, téléphone), avec seulement un email et un mot de passe — sans code d\'invitation à copier à chaque fois. Vos données restent uniquement dans <b>votre propre base</b> (gratuite), jamais chez un tiers.</p>' +
+      '<details style="margin-bottom:10px"><summary style="cursor:pointer;font-weight:700">Comment créer la base gratuite (5 minutes, une seule fois)</summary><ol style="font-size:12px;line-height:1.7;padding-left:20px">' +
+      '<li>Allez sur <b>console.firebase.google.com</b> et connectez-vous avec votre compte Google.</li>' +
+      '<li><b>Ajouter un projet</b> (nom au choix, désactivez Google Analytics).</li>' +
+      '<li>Menu de gauche : <b>Créer une application</b> → icône <b>Web (&lt;/&gt;)</b> → donnez un nom → <b>Enregistrer l\'application</b>. Copiez la valeur <code>apiKey</code> affichée (ex. <code>AIza...</code>) dans le champ ci-dessous.</li>' +
+      '<li>Menu de gauche : <b>Authentication → Commencer → Adresse e-mail/Mot de passe</b> → activez puis <b>Enregistrer</b>.</li>' +
+      '<li>Menu de gauche : <b>Realtime Database → Créer une base de données</b> ; région au choix (ex. Belgique), mode <b>verrouillé</b>.</li>' +
+      '<li>Onglet <b>Règles</b> : remplacez tout par les règles ci-dessous puis <b>Publier</b>. <button class="btn bot bsm" onclick="ownCopyRules()">Copier les règles</button></li>' +
+      '<li>Revenez sur l\'onglet <b>Données</b> et copiez l\'adresse affichée en haut (<code>https://…firebasedatabase.app</code>) dans le champ ci-dessous.</li>' +
+      '</ol><pre style="font-size:11px;background:#f4f4f4;padding:8px;border-radius:6px;overflow:auto">{"rules":{"p":{"$room":{".read":true,".write":true}},"comptes":{"$uid":{".read":"auth != null && auth.uid === $uid",".write":"auth != null && auth.uid === $uid"}}}}</pre></details>' +
+      '<input id="own-fb-key" type="text" placeholder="Clé API (apiKey) : AIza..." style="' + inp + '">' +
+      '<input id="own-fb-url" type="text" placeholder="Adresse de la base : https://xxxx-default-rtdb.europe-west1.firebasedatabase.app" style="' + inp + '">' +
+      '<button class="btn bgd" onclick="ownFbConfigureSave()">Enregistrer la configuration</button>';
+  } else if(!OWN_AUTH){
+    h += '<p style="font-size:12px;margin:4px 0 10px">Configuration enregistrée. Créez votre compte (la première fois) ou connectez-vous (sur un autre appareil, avec le même email et mot de passe).</p>' +
+      '<input id="own-email" type="email" placeholder="Votre email" style="' + inp + '">' +
+      '<input id="own-pw" type="password" placeholder="Mot de passe" style="' + inp + '">' +
+      '<div class="login-err" id="own-login-err" style="margin-bottom:8px"></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn bgd" onclick="ownDoAuth(\'signup\')">Créer mon compte</button><button class="btn" onclick="ownDoAuth(\'signin\')">Se connecter</button></div>' +
+      '<p style="font-size:11px;color:var(--g3);margin-top:8px"><a href="#" onclick="ownFbReconfigurer();return false">Reconfigurer (changer de base)</a></p>';
+  } else {
+    const onThis = SYNC._cfg && SYNC._cfg.on && SYNC._cfg.url === OWN_FB_CFG.dbUrl;
+    h += '<p style="font-size:12px;margin:4px 0 10px">Connecté en tant que <b>' + escapeHtml(OWN_AUTH.email) + '</b>.</p>';
+    if(onThis){
+      h += '<p style="font-size:12px;margin:4px 0 10px">Ce projet est <b style="color:var(--gn)">partagé entre vos appareils</b> — ' + (SYNC.err ? '<span style="color:var(--rd)">hors ligne</span>' : (SYNC.lastOk ? 'dernière synchronisation à ' + new Date(SYNC.lastOk).toLocaleTimeString('fr-FR') : 'en cours…')) + '.</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="syncKick(50)">↻ Synchroniser maintenant</button><button class="btn bdn" onclick="ownSyncDisableAuto()">Ne plus partager</button></div>';
+    } else {
+      h += '<button class="btn bgd" onclick="ownSyncEnableAuto()">Partager ce projet entre mes appareils</button>';
+    }
+    if(_ownCloudProjets){
+      const localIds = loadProjects().map(function(p){ return p.id; });
+      const cloudOnly = Object.keys(_ownCloudProjets).filter(function(pid){ return localIds.indexOf(pid) < 0; });
+      if(cloudOnly.length){
+        h += '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--br)"><p style="font-size:11px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Projets sur vos autres appareils</p>' +
+          cloudOnly.map(function(pid){
+            const info = _ownCloudProjets[pid] || {};
+            return '<div class="proj-item" style="display:flex;justify-content:space-between;align-items:center"><div class="pi-left"><div class="pi-name">' + escapeHtml(info.name||'Projet') + '</div></div><button class="btn bgd bsm" onclick="ownSyncRecupererProjet(\'' + pid + '\')">⬇ Récupérer</button></div>';
+          }).join('') + '</div>';
+      }
+    }
+    h += '<p style="font-size:11px;color:var(--g3);margin-top:8px"><a href="#" onclick="ownLogout();return false">Se déconnecter</a></p>';
+  }
+  return h + '</div>';
+}
 function syncBox(){
   if(!canEdit()) return '';
   if(isAdminAccount()){
@@ -14457,7 +14649,7 @@ function syncBox(){
       '<div style="display:flex;gap:8px"><input id="sy-code" type="text" placeholder="Code de synchronisation (secret, 8 caractères minimum)" style="' + inp + ';flex:1"><button class="btn bot" style="height:38px" onclick="syncGenCode()">Générer</button></div>' +
       '<button class="btn bgd" onclick="syncEnable()">Activer la synchronisation</button>';
   }
-  return h + '</div>';
+  return ownAccountBox() + h + '</div>';
 }
 
 function rPaiements(){
