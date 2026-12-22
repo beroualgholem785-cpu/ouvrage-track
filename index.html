@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 
 <style id="ot-bg-css">
-#proj-screen,#login-screen,#emp-login-screen,#ot-lic{background:linear-gradient(135deg,#091329 0%,#10244a 50%,#1a3f73 100%) !important}
+#proj-screen,#login-screen,#emp-login-screen,#ot-lic,#ot-start-screen{background:linear-gradient(135deg,#091329 0%,#10244a 50%,#1a3f73 100%) !important}
 .ot-bg-art{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
 .ot-grid{position:absolute;inset:-60px;background-image:linear-gradient(rgba(130,175,255,.10) 1px,transparent 1px),linear-gradient(90deg,rgba(130,175,255,.10) 1px,transparent 1px);background-size:48px 48px;animation:otGrid 26s linear infinite;-webkit-mask-image:radial-gradient(ellipse at 50% 45%,#000 25%,transparent 78%);mask-image:radial-gradient(ellipse at 50% 45%,#000 25%,transparent 78%)}
 @keyframes otGrid{to{transform:translate(48px,48px)}}
@@ -93,7 +93,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-20';
+    var __OT_BUILD = '2026-12-22';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -451,6 +451,8 @@ body.role-metreur #btn-export-excel{ display:none!important }
 #emp-login-screen{position:fixed;inset:0;background:var(--bg);z-index:10001;display:flex;align-items:center;justify-content:center;padding:20px}
 #emp-login-screen.hidden{display:none}
 #login-screen.hidden{display:none}
+#ot-start-screen{position:fixed;inset:0;background:var(--bg);z-index:10002;display:flex;align-items:center;justify-content:center;padding:20px}
+#ot-start-screen.hidden{display:none}
 .login-box{background:var(--wh);border-radius:10px;padding:34px;max-width:390px;width:100%;box-shadow:var(--sh2);border:1px solid var(--br)}
 .login-logo{text-align:center;margin-bottom:22px}
 .login-logo .lg-mark{width:48px;height:48px;background:var(--sb);border-radius:10px;margin:0 auto 12px;display:flex;align-items:center;justify-content:center}
@@ -839,6 +841,16 @@ mark.hi{background:rgba(37,99,235,.15);color:var(--ac);border-radius:2px;font-we
 </head>
 <body>
 
+<div id="ot-start-screen" class="hidden">
+  <div class="login-box">
+    <div class="login-logo">
+      <div class="badge-proj">OUVRAGE TRACK</div>
+      <h1>Bienvenue</h1>
+      <p>Appuyez pour démarrer l'application.</p>
+    </div>
+    <button class="btn bgd" id="ot-start-btn" style="width:100%" onclick="otStartApp()">Démarrer</button>
+  </div>
+</div>
 <div id="emp-login-screen" class="hidden">
   <div class="login-box">
     <div class="login-logo">
@@ -14926,8 +14938,13 @@ window.addEventListener('DOMContentLoaded',()=>{
   document.getElementById('np-debut').value=today();
   const photoFile=document.getElementById('photo-file');
   if(photoFile){ photoFile.addEventListener('change',function(e){ const file=e.target.files[0]; if(file){ const reader=new FileReader(); reader.onload=ev=>{ const preview=document.getElementById('photo-preview-img'); preview.src=ev.target.result; preview.style.display='block'; }; reader.readAsDataURL(file); } }); }
-  (window.otReady||Promise.resolve()).then(function(){ authBootCheck(); });
+  const s = document.getElementById('ot-start-screen'); if(s) s.classList.remove('hidden');
 });
+function otStartApp(){
+  const s = document.getElementById('ot-start-screen'); if(s) s.classList.add('hidden');
+  const btn = document.getElementById('ot-start-btn'); if(btn){ btn.disabled = true; btn.textContent = 'Chargement…'; }
+  (window.otReady||Promise.resolve()).then(function(){ authBootCheck(); });
+}
 </script>
 <script>
 /* ===== Ouvrage Track — sauvegarde automatique + restauration ===== */
