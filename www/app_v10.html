@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-22d';
+    var __OT_BUILD = '2026-12-23';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -4862,7 +4862,18 @@ function copyIAReport() {
 function projUid(){ return 'proj_' + Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
 function projDataKey(id){ return 'suivi_data_v7_' + id; }
 function projPwKey(id)  { return 'suivi_pw_v7_' + id; }
-function projListKey()  { return 'suivi_projects_v7'; }
+// ═══ Isolation par « Mon compte personnel » ═══
+// Un même appareil (PC/téléphone) peut être utilisé successivement par plusieurs clients
+// différents, chacun avec SON PROPRE « Mon compte personnel ». Sans cela, la liste locale
+// des projets était partagée par appareil (localStorage), donc un nouveau client voyait les
+// projets déjà créés par un client précédent sur ce même appareil. Tant qu'aucun compte
+// personnel n'est connecté, on garde EXACTEMENT le comportement historique (clé globale),
+// pour ne rien changer pour Gholem (admin) ni pour les clients qui n'utilisent pas cette
+// fonctionnalité. Dès qu'un compte personnel est connecté, la liste (et le code maître) sont
+// isolés par identifiant de compte.
+function _ownKeyScope(){ return (OWN_AUTH && OWN_AUTH.uid) ? ('__own_' + OWN_AUTH.uid) : ''; }
+function projListKey()  { return 'suivi_projects_v7' + _ownKeyScope(); }
+function masterCodeKey(){ return 'suivi_master_code' + _ownKeyScope(); }
 function today(){ return new Date().toISOString().slice(0,10); }
 function formatDateDMY(dateStr){ if(!dateStr) return ''; try{ let d = new Date(dateStr); if(isNaN(d.getTime())) return dateStr; return d.toLocaleDateString('fr-FR'); }catch(e){ return dateStr; } }
 
@@ -5006,11 +5017,11 @@ async function createProject(){
   if(!masterInput){ if(errEl) errEl.textContent='Code d\'autorisation requis.'; return; }
 
   // Charger le code maître stocké
-  const masterStored = _sGet('suivi_master_code');
+  const masterStored = _sGet(masterCodeKey());
   if(!masterStored){
     // Première utilisation : aucun code défini — ce code devient LE code maître
     const masterHash = 'sha256:' + await h(masterInput);
-    _sSet('suivi_master_code', masterHash);
+    _sSet(masterCodeKey(), masterHash);
     // Continuer la création
   } else {
     const masterHash = 'sha256:' + await h(masterInput);
@@ -11673,7 +11684,7 @@ async function saveMDPAll(){
       var hashed = await h(nv);
       if(f.role === '_master'){
         // Code maître stocké séparément
-        _sSet('suivi_master_code', 'sha256:'+hashed);
+        _sSet(masterCodeKey(), 'sha256:'+hashed);
       } else {
         current[f.role] = 'sha256:' + hashed;
       }
@@ -14471,9 +14482,30 @@ async function ownDoAuth(mode){
   try{
     const d = mode === 'signup' ? await ownFbSignUp(email, pw) : await ownFbSignIn(email, pw);
     ownAuthSave({uid: d.localId, idToken: d.idToken, refreshToken: d.refreshToken, expiresAt: Date.now() + (parseInt(d.expiresIn,10)*1000), email: email});
+    OWN_AUTH = ownAuthLoad();
     toast(mode === 'signup' ? 'Compte créé ✓' : 'Connecté ✓', 'ok');
+    ownClaimLocalProjectsIfNeeded();
     await ownSyncRefreshCloudList(); renderApp();
   }catch(e){ if(errEl) errEl.textContent = e.message; }
+}
+// Un appareil (PC/téléphone) peut avoir servi avant que ce compte personnel n'existe (projets
+// créés localement sans compte), ou avoir déjà servi à UN AUTRE client sur le même appareil.
+// On ne fusionne JAMAIS automatiquement ces projets « sans compte » dans le nouveau compte —
+// on le demande, pour ne pas faire hériter un client des projets d'un client précédent sur le
+// même appareil tout en permettant à un client solo de retrouver ses projets déjà créés.
+function ownClaimLocalProjectsIfNeeded(){
+  if(!OWN_AUTH) return;
+  const scopedKey = projListKey(); // déjà isolé, puisque OWN_AUTH est défini
+  if(_sGet(scopedKey)) return; // ce compte a déjà sa propre liste établie sur cet appareil
+  const legacy = _sGet('suivi_projects_v7');
+  if(!legacy) return;
+  let list = []; try{ list = JSON.parse(legacy) || []; }catch(e){ list = []; }
+  if(!list.length) return;
+  const noms = list.map(function(p){ return p.name; }).slice(0,5).join(', ');
+  if(confirm('Cet appareil contient déjà ' + list.length + ' projet(s) non lié(s) à un compte personnel (' + noms + (list.length>5?'…':'') + ').\n\nSont-ils À VOUS ? Si oui, ils seront liés à votre compte (' + (OWN_AUTH.email||'') + ').\n\nSi cet appareil a été utilisé par un AUTRE client avant vous, répondez Annuler.')){
+    _sSet(scopedKey, legacy);
+    toast('Vos projets existants ont été liés à votre compte ✓', 'ok');
+  }
 }
 function ownLogout(){
   if(!confirm('Se déconnecter de votre compte personnel ?')) return;
