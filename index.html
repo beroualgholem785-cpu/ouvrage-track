@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-23';
+    var __OT_BUILD = '2026-12-27';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -886,6 +886,10 @@ mark.hi{background:rgba(37,99,235,.15);color:var(--ac);border-radius:2px;font-we
         <div class="fg"><label>Date de début</label><input type="date" id="np-debut"></div>
         <div class="fg"><label>Durée contractuelle (mois)</label><input type="number" id="np-duree" placeholder="ex: 18" min="1" max="120" step="1"></div>
         <div class="fg"><label>Taux TVA (%)</label><input type="number" id="np-tva" placeholder="ex: 19" min="0" max="50" step="0.01" value="19"></div>
+      </div>
+      <div class="fg" style="margin-top:4px">
+        <label>Objet du marché</label>
+        <textarea id="np-desc" rows="2" maxlength="400" placeholder="ex: Réhabilitation des ouvrages d'alimentation en eau potable à travers la wilaya de ..., Lot N°.. : ..." style="width:100%;resize:vertical;font:inherit"></textarea>
       </div>
       <div id="np-create-err" style="color:var(--rd);font-size:11px;min-height:16px;margin-top:6px"></div>
       <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
@@ -12350,6 +12354,11 @@ function rParametres(){
         <div class="fg"><label>Durée contractuelle (mois)</label><input type="number" id="pp-duree" min="1" max="120" step="1" value="${p.duree||12}" ${dis}></div>
         <div class="fg"><label>Taux TVA (%)</label><input type="number" id="pp-tva" min="0" max="50" step="0.01" value="${((p.tva!==undefined?p.tva:0.19)*100).toFixed(2)}" ${dis}></div>
       </div>
+      <div class="fg" style="margin-top:4px">
+        <label>Objet du marché</label>
+        <textarea id="pp-desc" rows="3" maxlength="400" placeholder="Ex : Réhabilitation des ouvrages d'alimentation en eau potable à travers la wilaya de ..., Lot N°.. : ..." ${dis} style="width:100%;resize:vertical;font:inherit">${escapeHtml(p.desc||'')}</textarea>
+        <div style="font-size:10.5px;color:var(--tx3);margin-top:2px">Ce texte apparaît sur les exports PDF/Excel (Attachements, Situations, Récapitulatif, Avenants…) comme « Objet du Marché ».</div>
+      </div>
     </div>
     <div class="chart-box">
       <h3>Seuils Réglementaires &amp; Alertes</h3>
@@ -12464,6 +12473,8 @@ function saveProjectSettings(){
   const moa = (document.getElementById('pp-moa').value||'').trim();
   const wilaya = (document.getElementById('pp-wilaya').value||'').trim();
   const entreprise = (document.getElementById('pp-entreprise').value||'').trim();
+  const descEl = document.getElementById('pp-desc');
+  const desc = descEl ? (descEl.value||'').trim() : (CURRENT_PROJECT.desc||'');
   const debut = document.getElementById('pp-debut').value || CURRENT_PROJECT.debut;
   const duree = parseInt(document.getElementById('pp-duree').value) || 12;
   const _debutAvant = CURRENT_PROJECT.debut, _dureeAvant = CURRENT_PROJECT.duree;
@@ -12482,7 +12493,7 @@ function saveProjectSettings(){
   const enteteRunning = (document.getElementById('pp-entete-running').value||'').trim();
 
   Object.assign(CURRENT_PROJECT, {
-    name, moa, wilaya, entreprise, debut, duree, tva,
+    name, moa, wilaya, entreprise, desc, debut, duree, tva,
     seuilTCTS,
     seuilAlerte: isNaN(seuilAlerte) ? 5 : seuilAlerte,
     seuilRetard: isNaN(seuilRetard) ? 15 : seuilRetard,
