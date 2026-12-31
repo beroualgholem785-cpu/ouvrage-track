@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded',function(){ otDecorate(document.get
     // Repère de build affiché au démarrage (toast ci-dessous) pour que l'utilisateur
     // puisse vérifier qu'il a bien la dernière version après une mise à jour.
     // IMPORTANT : mettre à jour cette date à CHAQUE nouvelle livraison (APK/Web/USB).
-    var __OT_BUILD = '2026-12-27';
+    var __OT_BUILD = '2026-12-31';
     // Message visible dans la fenêtre d'où part le téléchargement (la page principale ou le cadre BPU/DQE, qui la recouvre)
     function say(w, msg, err, ms){
       try{
@@ -962,10 +962,6 @@ mark.hi{background:rgba(37,99,235,.15);color:var(--ac);border-radius:2px;font-we
     <button class="active" data-page="dashboard" data-tip="Tableau de Bord">
       <svg class="sb-ico" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
       <span>Tableau de Bord</span>
-    </button>
-    <button data-page="ai" data-tip="Ouvrage Track AI">
-      <svg class="sb-ico" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><line x1="12" y1="7" x2="12" y2="11"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
-      <span>Ouvrage Track AI</span>
     </button>
     <div class="sb-divider"></div>
     <button data-page="lots" data-tip="Lots & Articles">
@@ -5832,11 +5828,16 @@ function calcGlobal(){
   const pctTD = bInit>0 ? (td/bInit*100) : 0;
   const pctPV = bInit>0 ? (pv/bInit*100) : 0;
   const pctTSTCGlobal = bInit>0 ? ((ts+tc+pv)/bInit*100) : 0;
+  // Avancement financier = basé sur les PAIEMENTS réellement enregistrés (Paiements & Situations),
+  // et non plus sur les quantités facturées (qui font double emploi avec l'avancement physique).
+  // Ainsi l'écart physique/financier reflète un vrai décalage travaux faits vs argent encaissé.
+  const totalPaye = (P.paiements||[]).reduce((s,p)=>s+(p.pay||0),0);
   return {
     budget:b, budgetInitial:bInit, budgetActualise,
     real:r, ts, pv, tc, tcEnAttente, td, desengage, avSign, avTotal,
     total:b+ts+pv+tc-td, totalGlobal:b+ts+pv+tc-td,
     pct:(b+ts+pv)>0?(r/(b+ts+pv)*100):0,
+    totalPaye, pctFinancier:(b+ts+pv)>0?(totalPaye/(b+ts+pv)*100):0,
     pctTS, pctTC, pctTD, pctPV, pctTSTCGlobal
   };
 }
@@ -11734,7 +11735,12 @@ function rDashboard(){
   const moisRestants=Math.max(0,dureeAvecProrogation-ph.joursEcoules/30.44);
   const lotPhyRows=P.lots.map(lot=>{
     const pPhy=calcPhysicalLot(lot);
-    const pFin=calcLot(lot).pct;
+    // Avancement financier par lot = quote-part du total payé, au prorata du facturé du lot
+    // (voir calcGlobal/setupCharts — les paiements sont enregistrés par situation globale).
+    const cLot=calcLot(lot);
+    const denomLot=cLot.budget+cLot.ts+cLot.pv;
+    const shareLot=g.real>0?(cLot.real/g.real):0;
+    const pFin=denomLot>0?Math.min(100,(g.totalPaye*shareLot)/denomLot*100):0;
     const diff=pPhy-pFin;
     const col=pPhy>=ph.pctTheorique?'var(--gn)':pPhy>=ph.pctTheorique-10?'var(--or)':'var(--rd)';
     return `<tr>
@@ -11770,18 +11776,18 @@ function rDashboard(){
           <div style="font-size:24px;font-weight:800;color:${phySC};font-family:var(--fm)">${ph.pctPhysique.toFixed(1)}<span style="font-size:13px">%</span></div>
         </div>
         <div style="background:var(--sd);border-radius:7px;padding:10px 12px">
-          <div style="font-size:9px;color:var(--g3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Financier (montants)</div>
-          <div style="font-size:24px;font-weight:800;color:var(--bl);font-family:var(--fm)">${g.pct.toFixed(1)}<span style="font-size:13px">%</span></div>
+          <div style="font-size:9px;color:var(--g3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Financier (payé)</div>
+          <div style="font-size:24px;font-weight:800;color:var(--bl);font-family:var(--fm)">${g.pctFinancier.toFixed(1)}<span style="font-size:13px">%</span></div>
         </div>
       </div>
       <div style="margin-bottom:7px"><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--g3);margin-bottom:3px"><span>Avancement physique</span><span style="font-weight:700;color:${phySC}">${ph.pctPhysique.toFixed(1)}%</span></div>
         <div style="height:8px;background:var(--g1);border-radius:4px;overflow:hidden"><div style="width:${Math.min(ph.pctPhysique,100).toFixed(1)}%;height:100%;background:${phySC};border-radius:4px"></div></div></div>
-      <div><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--g3);margin-bottom:3px"><span>Avancement financier</span><span style="font-weight:700;color:var(--bl)">${g.pct.toFixed(1)}%</span></div>
-        <div style="height:8px;background:var(--g1);border-radius:4px;overflow:hidden"><div style="width:${Math.min(g.pct,100).toFixed(1)}%;height:100%;background:var(--bl);border-radius:4px"></div></div></div>
-      ${Math.abs(ph.pctPhysique-g.pct)>5?`<div style="margin-top:9px;padding:6px 10px;border-radius:5px;background:var(--or2);border-left:3px solid var(--or);font-size:11px;color:var(--or)">
-        <strong>Écart physique/financier : ${ph.pctPhysique-g.pct>0?'+':''}${(ph.pctPhysique-g.pct).toFixed(1)}%</strong><br>
-        <span style="font-size:10px;color:var(--tx3)">Cet écart peut indiquer des travaux réalisés non encore facturés, ou des rétentions de garantie.</span>
-      </div>`:(Math.abs(ph.pctPhysique-g.pct)<=1?`<div style="margin-top:9px;padding:5px 10px;border-radius:5px;background:var(--gn2);border-left:3px solid var(--gn);font-size:11px;color:var(--gn)"><strong>Cohérence physique/financier : écart &lt; 1%</strong></div>`:'')}    </div>
+      <div><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--g3);margin-bottom:3px"><span>Avancement financier (payé)</span><span style="font-weight:700;color:var(--bl)">${g.pctFinancier.toFixed(1)}%</span></div>
+        <div style="height:8px;background:var(--g1);border-radius:4px;overflow:hidden"><div style="width:${Math.min(g.pctFinancier,100).toFixed(1)}%;height:100%;background:var(--bl);border-radius:4px"></div></div></div>
+      ${Math.abs(ph.pctPhysique-g.pctFinancier)>5?`<div style="margin-top:9px;padding:6px 10px;border-radius:5px;background:var(--or2);border-left:3px solid var(--or);font-size:11px;color:var(--or)">
+        <strong>Écart physique/financier : ${ph.pctPhysique-g.pctFinancier>0?'+':''}${(ph.pctPhysique-g.pctFinancier).toFixed(1)}%</strong><br>
+        <span style="font-size:10px;color:var(--tx3)">Cet écart peut indiquer des travaux réalisés non encore payés (facturés mais en attente de règlement), ou des rétentions de garantie.</span>
+      </div>`:(Math.abs(ph.pctPhysique-g.pctFinancier)<=1?`<div style="margin-top:9px;padding:5px 10px;border-radius:5px;background:var(--gn2);border-left:3px solid var(--gn);font-size:11px;color:var(--gn)"><strong>Cohérence physique/financier : écart &lt; 1%</strong></div>`:'')}    </div>
     <!-- DÉLAI CONTRACTUEL -->
     <div class="chart-box" style="border-top:4px solid ${phySC}">
       <h3>Délai Contractuel${CURRENT_PROJECT?.debut?' — Début : '+new Date(CURRENT_PROJECT.debut).toLocaleDateString('fr-FR'):''}</h3>
@@ -13067,9 +13073,9 @@ function otSpecAttachement(k, mode){
 function otSpecRecap(){
   const g = calcGlobal(), tvaR = getTVA(), lbl = (tvaR*100).toFixed(0);
   const sy = (l,v,k)=>({k:k||'', c:[l, dcR2(v), dcR2(v*(1+tvaR))]});
-  const synth = [sy('Budget initial du marché',g.budgetInitial), sy('+ Travaux supplémentaires (TS)',g.ts), sy('+ Travaux en plus-value (PV)',g.pv), sy('+ Travaux complémentaires validés (TC)',g.tc), sy('- Travaux à déduire (TD)',-g.td), sy('- Articles désengagés',-g.desengage), sy('MARCHÉ ACTUALISÉ',g.budgetActualise,'tot'), sy('Réalisé à ce jour',g.real), sy('Reste à réaliser',Math.max(0,g.budget-g.real)),
-    {k:'fin', c:['AVANCEMENT FINANCIER (%)', dcR2(g.pct), '']}];
-  synth[synth.length-1].c = ['AVANCEMENT FINANCIER', g.pct.toFixed(1)+' %', ''];
+  const synth = [sy('Budget initial du marché',g.budgetInitial), sy('+ Travaux supplémentaires (TS)',g.ts), sy('+ Travaux en plus-value (PV)',g.pv), sy('+ Travaux complémentaires validés (TC)',g.tc), sy('- Travaux à déduire (TD)',-g.td), sy('- Articles désengagés',-g.desengage), sy('MARCHÉ ACTUALISÉ',g.budgetActualise,'tot'), sy('Réalisé à ce jour',g.real), sy('Reste à réaliser',Math.max(0,g.budget-g.real)), sy('Total payé (situations réglées)',g.totalPaye),
+    {k:'fin', c:['AVANCEMENT FINANCIER (%)', dcR2(g.pctFinancier), '']}];
+  synth[synth.length-1].c = ['AVANCEMENT FINANCIER (payé)', g.pctFinancier.toFixed(1)+' %', ''];
   if(revActif()){ const kk = Math.max(0, Math.min(P.moisIdx||0, (P.months||[]).length-1)); synth.splice(synth.length-1, 0, sy('Révision des prix cumulée à fin '+((P.months||[])[kk]||'')+' (hors marché actualisé)', revCumul(kk))); }
   const lots = P.lots.map(function(lot){ const c = calcLot(lot); return {c:[lot.id, lot.name||lot.nom||'', dcR2(c.budget), dcR2(c.real), dcR2(c.ts+c.pv), dcR2(c.tc), dcR2(c.td), dcR2(c.total), c.pct]}; });
   const T = P.lots.reduce((a,lot)=>{ const c=calcLot(lot); return {b:a.b+c.budget,r:a.r+c.real,s:a.s+c.ts+c.pv,c:a.c+c.tc,d:a.d+c.td,t:a.t+c.total}; },{b:0,r:0,s:0,c:0,d:0,t:0});
@@ -14750,7 +14756,15 @@ function setupCharts(){
     const ph = calcPhysical();
     const lotLabels = P.lots.map(l => l.id + (l.name?' — '+l.name.substring(0,20):''));
     const lotPhy  = P.lots.map(l => parseFloat(calcPhysicalLot(l).toFixed(1)));
-    const lotFin  = P.lots.map(l => parseFloat(calcLot(l).pct.toFixed(1)));
+    // Avancement financier par lot = quote-part du total des paiements réellement encaissés,
+    // répartie au prorata du montant facturé de chaque lot (les paiements sont enregistrés par
+    // situation globale, pas par lot — c'est la clé de répartition la plus fidèle disponible).
+    const lotFin  = P.lots.map(l => {
+      const c = calcLot(l);
+      const denomLot = c.budget + c.ts + c.pv;
+      const shareLot = g.real > 0 ? (c.real / g.real) : 0;
+      return denomLot > 0 ? parseFloat(Math.min(100, (g.totalPaye * shareLot) / denomLot * 100).toFixed(1)) : 0;
+    });
     const theoVal = parseFloat(ph.pctTheorique.toFixed(1));
     const phyColor = ph.statutDelai==='retard'?'#dc2626':ph.statutDelai==='alerte'?'#d97706':ph.statutDelai==='avance'?'#16a34a':'#2563eb';
 
@@ -14768,7 +14782,7 @@ function setupCharts(){
         data: { datasets: [
           {...makeArc(ph.pctPhysique, phyColor), label:'Physique'},
           {...makeArc(ph.pctTheorique, 'rgba(100,116,139,1)', .7), label:'Planning'},
-          {...makeArc(g.pct, '#2563eb', .85), label:'Financier'},
+          {...makeArc(g.pctFinancier, '#2563eb', .85), label:'Financier'},
         ]},
         options: {
           responsive:true, maintainAspectRatio:true,
@@ -14794,7 +14808,7 @@ function setupCharts(){
             ctx.fillText('Avancement Physique', cx, cy+8);
             // Sous-label
             ctx.font='bold 10px Segoe UI,sans-serif'; ctx.fillStyle='#4a5568';
-            ctx.fillText('Fin. '+g.pct.toFixed(1)+'%  |  Plan. '+ph.pctTheorique.toFixed(1)+'%', cx, cy+24);
+            ctx.fillText('Fin. '+g.pctFinancier.toFixed(1)+'%  |  Plan. '+ph.pctTheorique.toFixed(1)+'%', cx, cy+24);
             ctx.restore();
           }
         }]
@@ -14942,6 +14956,7 @@ function renderApp(){
   if(CURRENT_ROLE !== 'metreur' && PAGE === 'attachement') PAGE = 'dashboard';
   if(CURRENT_ROLE !== 'admin' && PAGE === 'validation') PAGE = 'dashboard';
   if(CURRENT_ROLE === 'direction' && DIR_HIDDEN.indexOf(PAGE) >= 0) PAGE = 'dashboard';
+  if(PAGE === 'ai') PAGE = 'dashboard'; // bouton "Ouvrage Track AI" retiré du menu — l'assistant IA est accessible via "Rapport IA" en haut
   try{ attApplyNav(); }catch(e){}
   const al=alertes().length + alertesBudgetLot().length;
   const g=P.lots.length>0?calcGlobal():{pctTSTCGlobal:0};
